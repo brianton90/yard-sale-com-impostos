@@ -10,6 +10,7 @@ PILOT_R ?= 10
 PILOT_N ?= 10000
 PILOT_T ?= 300
 PILOT_SEED ?= 2025
+PILOT_MAX_WORKERS ?= 1
 
 .DEFAULT_GOAL := help
 .PHONY: help install run test experiment analyze-experiment experiment-smoke pilot analyze-pilot pilot-smoke clean
@@ -42,13 +43,13 @@ experiment-smoke: install ## Executa uma integração experimental pequena
 	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment all --experiment-id smoke --results-root "$(RESULTS_ROOT)" --n-realizations 2 --n-agents 20 --n-steps 8 --transient-start 3 --analysis-end 8 --mobility-delta 2 --snapshot-interval 4
 
 pilot: install ## Executa ou retoma o piloto provisório 2T e o analisa
-	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations "$(PILOT_R)" --n-agents "$(PILOT_N)" --t-horizon "$(PILOT_T)" --base-seed "$(PILOT_SEED)"
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations "$(PILOT_R)" --n-agents "$(PILOT_N)" --t-horizon "$(PILOT_T)" --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
 
 analyze-pilot: install ## Recria a análise do piloto somente dos dados brutos
 	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot analyze --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)"
 
 pilot-smoke: install ## Executa os nove cenários do piloto com R=2, N=20, T=8
-	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations 2 --n-agents 20 --t-horizon 8 --base-seed "$(PILOT_SEED)"
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations 2 --n-agents 20 --t-horizon 8 --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
 
 clean: ## Remove venv e caches
 	rm -rf $(VENV) .pytest_cache

@@ -189,7 +189,37 @@ make pilot-smoke PILOT_RESULTS_ROOT=/tmp/yard-sale-pilot-smoke PILOT_ID=smoke
 make analyze-pilot PILOT_ID=pilot-2026-11-21
 ```
 
-O alvo `pilot` executa `all`: retoma ou completa os dados brutos e depois gera a análise. Ele aceita as substituições `PILOT_ID`, `PILOT_RESULTS_ROOT`, `STABILITY_CONFIG`, `PILOT_R`, `PILOT_N`, `PILOT_T` e `PILOT_SEED`. O alvo `analyze-pilot` usa somente `PILOT_ID` e `PILOT_RESULTS_ROOT`, pois não simula nem recebe parâmetros de simulação. O alvo `pilot-smoke` fixa `R=2`, `N=20` e `T=8`; nele, `PILOT_ID`, `PILOT_RESULTS_ROOT`, `STABILITY_CONFIG` e `PILOT_SEED` continuam disponíveis. O smoke verifica a integração, mas não fornece evidência científica de estabilização.
+O alvo `pilot` executa `all`: retoma ou completa os dados brutos e depois gera a análise. Ele aceita as substituições `PILOT_ID`, `PILOT_RESULTS_ROOT`, `STABILITY_CONFIG`, `PILOT_R`, `PILOT_N`, `PILOT_T`, `PILOT_SEED` e `PILOT_MAX_WORKERS`. O alvo `analyze-pilot` usa somente `PILOT_ID` e `PILOT_RESULTS_ROOT`, pois não simula nem recebe parâmetros de simulação. O alvo `pilot-smoke` fixa `R=2`, `N=20` e `T=8`; nele, `PILOT_ID`, `PILOT_RESULTS_ROOT`, `STABILITY_CONFIG`, `PILOT_SEED` e `PILOT_MAX_WORKERS` continuam disponíveis. O smoke verifica a integração, mas não fornece evidência científica de estabilização.
+
+### Execução paralela (`--max-workers`)
+
+Os subcomandos `simulate` e `all` aceitam `--max-workers N`, o número máximo de cenários executados simultaneamente (padrão 1). `analyze` não aceita a opção. Nos alvos do Makefile, a variável `PILOT_MAX_WORKERS` (padrão 1) repassa o valor aos alvos `pilot` e `pilot-smoke`:
+
+```bash
+python -m experiments.run_pilot all --pilot-id pilot-2026-11-21 --max-workers 4
+make pilot PILOT_ID=pilot-2026-11-21 PILOT_MAX_WORKERS=4
+```
+
+`max_workers` não altera os resultados, o protocolo nem os hashes. Ele só muda quantos cenários rodam ao mesmo tempo, então o mesmo `PILOT_ID` pode ser retomado com outro valor. O valor também é registrado em `timing.json`.
+
+**Pré-requisito de memória.** Antes de simular, o piloto estima o pico de memória de cada lote e o compara com um orçamento de 80% da memória disponível (`MemAvailable` de `/proc/meminfo`, limitada pelo cgroup quando este for menor). A estimativa depende de quantas realizações distintas (`U`) entram no mesmo lote. Para `N=10000` e `2T=4800`, cada realização com suas entradas comuns ocupa cerca de 408 MB, e cada cenário em execução soma cerca de 38 MB de histórico de riqueza.
+
+- Se `U` pedido por `max_workers` não cabe no orçamento, o piloto reduz automaticamente o número de realizações distintas por lote e emite um aviso em `stderr`. O resultado é o mesmo, com menos paralelismo.
+- Se nem uma única realização cabe, o piloto rejeita a execução com `ValueError` antes de criar qualquer arquivo ou diretório. A mensagem sugere um `max_workers` menor ou a memória mínima necessária.
+- Se a memória disponível não puder ser lida, o piloto emite um aviso e aplica apenas a restrição estrutural, sem verificar o orçamento.
+
+No WSL com cerca de 2,8 GB de RAM, configurações grandes como `N=10000` e `2T=4800` só comportam poucas realizações por lote. Para aumentar a memória do WSL, crie ou edite `.wslconfig` em `%UserProfile%` no Windows (por exemplo, `memory=8GB` na seção `[wsl2]`) e reinicie com `wsl --shutdown`.
+
+**Duração por cenário.** O campo `duration_seconds` de cada NPZ de cenário é o tempo de parede do lote que o executou, e não um tempo individual. Cenários do mesmo lote registram o mesmo valor, e a soma desses campos não é o tempo total.
+
+**Como medir o ganho.** Execute o smoke ou um piloto reduzido com valores diferentes de `max_workers`, cada um com um `PILOT_ID` novo e comparando o tempo de simulação. Em `timing.json`, a seção `simulation` traz `wall_seconds` (tempo de parede da fase) e `reported_2t_compute_seconds` (valor de `simulation_seconds`, a soma dos tempos dos lotes, que o comando também imprime). Por exemplo:
+
+```bash
+make pilot-smoke PILOT_RESULTS_ROOT=/tmp/yard-sale-pilot-smoke PILOT_ID=smoke-w1 PILOT_MAX_WORKERS=1
+make pilot-smoke PILOT_RESULTS_ROOT=/tmp/yard-sale-pilot-smoke PILOT_ID=smoke-w4 PILOT_MAX_WORKERS=4
+```
+
+Não há limiar fixo de ganho. O resultado depende do hardware, do número de núcleos e da memória disponível.
 
 ### Margens de estabilidade
 
