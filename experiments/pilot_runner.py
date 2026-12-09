@@ -202,24 +202,6 @@ def _pilot_output_path(config: PilotConfig, identity: ScenarioIdentity) -> Path:
     return scenario_output_path(config.pilot_dir, identity)
 
 
-def _pilot_work_items(
-    config: PilotConfig,
-    common_hashes: Mapping[int, str],
-) -> tuple[ScenarioWorkItem, ...]:
-    """Work items in canonical order for realizations with a known common hash."""
-    keys = {key.tag: key for key in config.configurations}
-    return tuple(
-        ScenarioWorkItem(
-            identity=identity,
-            key=keys[identity.configuration_tag],
-            output_path=_pilot_output_path(config, identity),
-            common_hash=common_hashes[identity.realization_id],
-        )
-        for identity in _pilot_scenario_grid(config)
-        if identity.realization_id in common_hashes
-    )
-
-
 def _manifest_config(config: PilotConfig) -> ExperimentConfig:
     """Adapter exposing the pilot grid to ``ManifestManager``.
 

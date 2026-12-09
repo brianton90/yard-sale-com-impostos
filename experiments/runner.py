@@ -7,7 +7,6 @@ import numpy as np
 
 from experiments.configuration import (
     SCHEMA_VERSION,
-    ConfigurationKey,
     ExecutionConfig,
     ExperimentConfig,
     ScenarioIdentity,
@@ -44,11 +43,10 @@ from experiments.validation import (
     ScenarioOutputView,
     common_metadata,
     load_and_validate_common,
-    scenario_output_view_from_result,
     validate_result_file,
     validate_scenario_output,
 )
-from simulation.engine import SimulationResult, run_simulation
+from simulation.engine import run_simulation  # noqa: F401
 
 
 @dataclass(frozen=True)
@@ -157,73 +155,6 @@ def _write_common(
         first_agent_wins=randomness.first_agent_wins,
         mobility_tiebreak=tiebreak,
         realization_id=np.array(realization_id, dtype=np.int64),
-        protocol_sha256=np.array(protocol_sha256),
-        common_randomness_sha256=np.array(common_hash),
-    )
-
-
-def _validate_result(
-    result: SimulationResult,
-    config: ExperimentConfig,
-    realization_id: int | None = None,
-    key: ConfigurationKey | None = None,
-    protocol_sha256: str | None = None,
-    common_hash: str | None = None,
-) -> None:
-    view = scenario_output_view_from_result(
-        result,
-        0 if realization_id is None else realization_id,
-        key if key is not None else config.configurations[0],
-        "in-memory" if protocol_sha256 is None else protocol_sha256,
-        "in-memory" if common_hash is None else common_hash,
-    )
-    report = validate_scenario_output(
-        view,
-        config,
-        realization_id,
-        key,
-        protocol_sha256,
-        common_hash,
-    )
-    report.raise_if_invalid()
-
-
-def _write_result(
-    path: Path,
-    result: SimulationResult,
-    realization_id: int,
-    tag: str,
-    regime: str,
-    tax_rate: float,
-    protocol_sha256: str,
-    common_hash: str,
-) -> None:
-    atomic_write_npz(
-        path,
-        series_steps=result.series.steps,
-        gini=result.series.gini,
-        max_share=result.series.max_share,
-        volume=result.series.volume,
-        revenue=result.series.revenue,
-        history_steps=result.history.steps,
-        history_wealth=result.history.wealth,
-        final_wealth=result.state.wealth,
-        final_cash=np.array(result.state.cash),
-        final_total_wealth=np.array(result.metrics.total_wealth),
-        final_mean_wealth=np.array(result.metrics.mean_wealth),
-        final_median_wealth=np.array(result.metrics.median_wealth),
-        final_min_wealth=np.array(result.metrics.min_wealth),
-        final_max_wealth=np.array(result.metrics.max_wealth),
-        final_gini=np.array(result.metrics.gini),
-        final_max_share=np.array(result.metrics.max_share),
-        max_conservation_error=np.array(result.metrics.max_conservation_error),
-        min_wealth_observed=np.array(result.metrics.min_wealth_observed),
-        max_cash=np.array(result.metrics.max_cash),
-        duration_seconds=np.array(result.duration_seconds),
-        realization_id=np.array(realization_id, dtype=np.int64),
-        configuration_tag=np.array(tag),
-        regime=np.array(regime),
-        tax_rate=np.array(tax_rate),
         protocol_sha256=np.array(protocol_sha256),
         common_randomness_sha256=np.array(common_hash),
     )
