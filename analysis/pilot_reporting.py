@@ -39,6 +39,7 @@ TABLE_NAMES = (
     "stability_status.csv",
 )
 FIGURE_NAMES = ("series_to_2t.png", "final_windows_comparison.png")
+_ANALYSIS_FIELDS = ("series_steps", *STABILITY_METRICS, "duration_seconds")
 
 
 @dataclass(frozen=True)
@@ -122,10 +123,16 @@ def load_complete_pilot(
                 or status.get("common_randomness_sha256") != common_hash
             ):
                 raise ValueError(f"metadados incompatíveis em {name}/{tag}")
-            outputs[realization_id][tag] = validate_result_file(
+            validated = validate_result_file(
                 raw_dir / f"{tag}.npz", config, realization_id, key,
                 protocol_hash, margins.sha256, common_hash,
             )
+            # Após a validação completa, mantém só o que a análise usa. Reter
+            # history_wealth de todos os cenários excede a memória disponível.
+            outputs[realization_id][tag] = {
+                name: validated[name] for name in _ANALYSIS_FIELDS
+            }
+            del validated
     return config, margins, outputs
 
 

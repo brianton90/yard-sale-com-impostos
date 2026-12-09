@@ -47,5 +47,11 @@ def test_corrupted_common_input_is_rejected(tmp_path: Path) -> None:
     data["pairs"][0, 0] = data["pairs"][0, 0, ::-1]
     atomic_write_npz(path, **data)
 
-    with pytest.raises(ValueError, match="hash de aleatoriedade comum"):
-        run_pilot(config, margins)
+    # Requisito 5.9: a entrada comum corrompida falha apenas os cenários não
+    # concluídos da realização; finais válidos são preservados e não há exceção.
+    (config.pilot_dir / "raw" / "realization_000" / "none.npz").unlink()
+    summary = run_pilot(config, margins)
+    assert (summary.failed, summary.skipped, summary.completed) == (1, 17, 0)
+    failure = summary.failures[0]
+    assert (failure.realization_id, failure.configuration_tag, failure.stage) == (0, "none", "preparation")
+    assert "hash de aleatoriedade comum" in failure.cause

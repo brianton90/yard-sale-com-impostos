@@ -1,9 +1,11 @@
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 import time
 from typing import Any
 
+from experiments.configuration import ExecutionConfig
 from experiments.pilot_configuration import (
     PilotConfig,
     load_stability_margins,
@@ -28,6 +30,10 @@ def _add_simulation_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--stability-config", default="config/stability_margins.example.json",
         help="arquivo JSON com as margens de estabilidade",
+    )
+    parser.add_argument(
+        "--max-workers", type=int, default=1,
+        help="número máximo de cenários executados simultaneamente",
     )
     parser.add_argument("--n-realizations", type=int, default=10)
     parser.add_argument("--n-agents", type=int, default=10000)
@@ -56,7 +62,13 @@ def _config_from_args(args: argparse.Namespace) -> PilotConfig:
     return PilotConfig(**values)
 
 
-def _record_simulation_timing(pilot_dir: Path, summary: Any, started_at: str, seconds: float) -> dict[str, Any]:
+def _mib(value: int | None) -> str:
+    return "indisponível" if value is None else f"{value / (1 << 20):.1f}"
+
+
+def _record_simulation_timing(
+    pilot_dir: Path, summary: Any, started_at: str, seconds: float, max_workers: int = 1,
+) -> dict[str, Any]:
     path = pilot_dir / "timing.json"
     prior = read_json(path) if path.exists() else {}
     document = dict(prior) if isinstance(prior, dict) else {}
@@ -67,6 +79,8 @@ def _record_simulation_timing(pilot_dir: Path, summary: Any, started_at: str, se
         "reported_2t_compute_seconds": summary.simulation_seconds,
         "completed": summary.completed,
         "skipped": summary.skipped,
+        "failed": summary.failed,
+        "max_workers": max_workers,
         "total": summary.total,
     }
     document["timing_note"] = "T é prefixo da trajetória 2T; não há duração separada inventada para T."
@@ -83,20 +97,41 @@ def main(argv: list[str] | None = None) -> int:
     simulation_summary: dict[str, Any] | None = None
 
     if args.command in ("simulate", "all"):
+        # Validar antes de ler --stability-config ou tocar em artefatos.
+        execution = ExecutionConfig(max_workers=args.max_workers)
         margins = load_stability_margins(args.stability_config)
         from experiments.pilot_runner import run_pilot
 
         started_at = _utc_now()
         phase_started = time.perf_counter()
-        summary = run_pilot(_config_from_args(args), margins)
+        summary = run_pilot(_config_from_args(args), margins, execution=execution)
         simulation_summary = _record_simulation_timing(
             summary.pilot_dir, summary, started_at, time.perf_counter() - phase_started,
+            execution.max_workers,
         )
         print(
             f"simulação 2T: total={summary.total}, completed={summary.completed}, "
             f"skipped={summary.skipped}, simulation_seconds={summary.simulation_seconds:.6f}, "
-            f"diretório={summary.pilot_dir}"
+            f"diretório={summary.pilot_dir}, failed={summary.failed}, "
+            f"slots={summary.slots}, threads_numba={summary.threads_numba}"
         )
+        print(
+            f"memória: estimativa_MiB={_mib(summary.memory_estimate_bytes)}, "
+            f"orçamento_MiB={_mib(summary.memory_budget_bytes if summary.memory_available_bytes is not None else None)}, "
+            f"disponível_MiB={_mib(summary.memory_available_bytes)}"
+        )
+        if args.command == "simulate":
+            return 1 if summary.failed else 0
+        if summary.failed:
+            print("análise: ignorada porque a execução contém cenários failed", file=sys.stderr)
+            return 1
+        try:
+            from analysis.pilot_reporting import load_complete_pilot
+
+            load_complete_pilot(summary.pilot_dir)
+        except Exception as error:
+            print(f"análise: ignorada; artefatos inválidos: {error}", file=sys.stderr)
+            return 1
 
     if args.command in ("analyze", "all"):
         from analysis.pilot_reporting import generate_pilot_report
