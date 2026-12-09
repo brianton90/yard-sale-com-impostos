@@ -258,15 +258,6 @@ O custo é `R × 9` trajetórias até `2T`, ou 90 execuções no padrão. Como r
 
 Os diretórios de pilotos que já existirem em `Results/pilots/` são resultados locais e podem estar fora do Git ou ausentes em outra cópia. Para confirmar o estado de uma execução, confira o `protocol.json`, o `manifest.json` e o `timing.json` do próprio `pilot_id`; a documentação não presume que um horizonte específico tenha terminado.
 
-## Docker
-
-O `Dockerfile` usa `python:3.11-slim`, instala `requirements.txt` e executa `python main.py` com o backend `Agg` do matplotlib, sem janela gráfica. Para recuperar as figuras no host, monte a pasta `Results`:
-
-```bash
-docker build -t yard-sale-com-impostos .
-docker run --rm -v "$(pwd)/Results:/app/Results" yard-sale-com-impostos
-```
-
 ## Testes
 
 ```bash

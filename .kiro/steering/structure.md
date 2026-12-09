@@ -7,8 +7,12 @@ yard-sale-com-impostos/
 ├── requirements.txt         # Dependências Python
 ├── metodologia.txt          # Descrição formal do modelo e dos regimes de imposto
 ├── README.md
-├── Dockerfile / .dockerignore
-├── Results/                 # Figuras geradas (PNG); versionar apenas o .gitkeep
+├── Makefile                 # Alvos: install, run, test, experiment, pilot, analyze-*, *-smoke
+├── Results/                 # Figuras geradas (PNG) e experimentos/pilotos (fora do Git); versionar apenas o .gitkeep
+├── config/                  # Margens de estabilidade do piloto (stability_margins.example.json)
+│
+├── experiments/             # Infraestrutura de experimento e piloto (runner, manifest, storage, validação, numba_kernel, scheduler, pilot_memory, run_experiment, run_pilot)
+├── analysis/                # Estatística, estabilidade e relatórios de experimento/piloto
 │
 ├── simulation/
 │   ├── model.py             # SimulationState (riqueza, aversão, caixa) e SimulationHistory (snapshots)
@@ -19,7 +23,9 @@ yard-sale-com-impostos/
 │   └── engine.py            # run_simulation() — orquestra o loop completo e devolve SimulationResult
 │
 ├── visualization/
-│   └── plots.py             # plot_wealth_distribution() e plot_time_series() com matplotlib
+│   ├── plots.py             # plot_wealth_distribution() e plot_time_series() com matplotlib
+│   ├── experiment_plots.py  # Figuras do experimento
+│   └── pilot_plots.py       # Figuras do piloto
 │
 └── tests/
     ├── test_rules.py        # Testes unitários da mecânica de troca (conservação de riqueza, cálculo da aposta)
@@ -30,7 +36,8 @@ yard-sale-com-impostos/
 
 - **Separação de responsabilidades**: `rules.py` contém a lógica de troca; `taxes.py` contém a tributação e a redistribuição; `engine.py` é dono do loop; `metrics.py` é apenas computação sem estado.
 - **Sem importações entre camadas**: `visualization` não deve importar internos de `simulation` além do que `engine.py` retorna. Módulos de `simulation` não devem importar de `visualization`.
-- **Config flui para baixo**: `SimulationConfig` é criado uma única vez em `main.py` e passado para as funções — nunca instanciado dentro dos módulos de simulação. Os módulos de regras e impostos recebem apenas valores (ex.: alíquotas), não a config.
+- **Camadas de experimento**: `experiments/` pode importar `simulation/`; `analysis/` pode importar `experiments/` e `simulation/`; `visualization/` das camadas de experimento e piloto (`experiment_plots.py`, `pilot_plots.py`) pode importar `analysis/`. `simulation/` nunca importa `experiments/`, `analysis/` nem `visualization/`. `visualization/plots.py` (execução simples) segue a regra acima.
+- **Config flui para baixo**: `SimulationConfig` é criado uma única vez em `main.py` e passado para as funções — nunca instanciado dentro dos módulos de simulação. Exceção: `experiments/configuration.py` e `experiments/pilot_configuration.py` constroem uma `SimulationConfig` por cenário. Os módulos de regras e impostos recebem apenas valores (ex.: alíquotas), não a config.
 - **Funções puras são preferidas**: `compute_stake`, `decide_winner` etc. devem ser puras. Só mutam o estado `apply_trade` (e `yard_sale_step`, que o chama), `apply_wealth_tax` e `redistribute_cash`.
 - **Novos mecanismos de simulação** (ex.: novas políticas fiscais) pertencem a `simulation/rules.py`, a `simulation/taxes.py` ou a um novo módulo em `simulation/` — não em `engine.py`, que apenas os orquestra. Novos regimes também exigem atualizar `REGIMES` em `config.py`.
 - **Conservação**: toda mudança de regra deve preservar `soma(riqueza) + caixa = W0`. O engine mede o desvio em `max_conservation_error`.
