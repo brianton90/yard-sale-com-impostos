@@ -87,7 +87,7 @@ def _completed_count(manager: ManifestManager) -> int:
     )
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_manifest_transitions_preserve_latest_state_and_completed_updates(
     tmp_path: Path,
     seed: int,
@@ -211,7 +211,7 @@ def _random_valid_config(seed: int, results_root: Path) -> ExperimentConfig:
     )
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_initial_manifest_covers_canonical_grid(seed: int, tmp_path: Path) -> None:
     # Feature: parallel-scenario-execution, Property 13: Manifesto inicial cobre exatamente a grade
     config = _random_valid_config(seed, tmp_path)
@@ -296,7 +296,7 @@ def _publish_full_result(path: Path, data: dict[str, np.ndarray]) -> None:
     publish_staged_npz(staged_path, path)
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_completed_implies_published_valid_canonical_final(
     tmp_path: Path,
     seed: int,

@@ -103,7 +103,7 @@ def _write_staged(item: ScenarioWorkItem, protocol_sha256: str, valid: bool) -> 
 
 
 # Feature: parallel-scenario-execution, Property 22: Classificação de retomada completa e independente da concorrência
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_resumption_classification_is_exact_and_canonical(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

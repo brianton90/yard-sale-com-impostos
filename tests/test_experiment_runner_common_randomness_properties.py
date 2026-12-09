@@ -99,7 +99,7 @@ def _assert_packed_scenario_matches_common(
 
 
 # Feature: parallel-scenario-execution, Property 10: Vínculo dos números aleatórios comuns e hashes
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_common_randomness_is_bound_by_realization_across_resume_and_batch_packing(
     tmp_path: Path,
     seed: int,

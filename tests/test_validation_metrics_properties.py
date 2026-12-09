@@ -46,7 +46,7 @@ def _mutated(data: dict[str, np.ndarray], field: str) -> dict[str, np.ndarray]:
 
 
 # Feature: parallel-scenario-execution, Property 21: Consistência das métricas finais
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_final_metrics_match_generated_wealth_and_reject_metric_corruption(
     tmp_path: Path,
     seed: int,

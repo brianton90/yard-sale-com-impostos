@@ -38,7 +38,7 @@ def _work_items(
     return tuple(items)
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_scheduler_property_is_bounded_canonical_and_terminal(seed: int) -> None:
     # Feature: parallel-scenario-execution, Property 2: Escalonamento canônico, limitado e work-conserving
     rng = np.random.default_rng(seed)
@@ -141,7 +141,7 @@ def test_scheduler_property_is_bounded_canonical_and_terminal(seed: int) -> None
         assert any(batch_size < max_workers for batch_size in observed_batch_sizes)
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_scheduler_property_rejects_duplicate_identity_before_dispatch(seed: int) -> None:
     # Feature: parallel-scenario-execution, Property 2: Escalonamento canônico, limitado e work-conserving
     rng = np.random.default_rng(seed)

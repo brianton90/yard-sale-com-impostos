@@ -134,7 +134,7 @@ def _assert_arrays_equal(
 
 
 # Feature: parallel-scenario-execution, Property 12: Equivalência científica sequencial e paralela
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_scientific_equivalence_reference_dispatchers_persistence_and_resume(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

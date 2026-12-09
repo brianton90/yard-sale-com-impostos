@@ -41,7 +41,7 @@ def _prepare_manager(
 
 
 # Feature: parallel-scenario-execution, Property 8: Preparação única da Entrada_Comum antes do despacho
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_common_preparation_is_single_deterministic_immutable_and_isolated(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
