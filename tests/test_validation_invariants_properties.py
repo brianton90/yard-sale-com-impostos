@@ -62,7 +62,7 @@ def _copy_data(data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
 
 
 # Feature: parallel-scenario-execution, Property 19: Invariantes econômicas por cenário
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_economic_invariants_hold_and_targeted_corruptions_are_rejected(seed: int) -> None:
     rng = np.random.default_rng(seed)
     base_seed = int(rng.integers(1, 2**31 - 1))

@@ -258,14 +258,99 @@ O custo é `R × 9` trajetórias até `2T`, ou 90 execuções no padrão. Como r
 
 Os diretórios de pilotos que já existirem em `Results/pilots/` são resultados locais e podem estar fora do Git ou ausentes em outra cópia. Para confirmar o estado de uma execução, confira o `protocol.json`, o `manifest.json` e o `timing.json` do próprio `pilot_id`; a documentação não presume que um horizonte específico tenha terminado.
 
-## Docker
+## Fluxos separados por regime
 
-O `Dockerfile` usa `python:3.11-slim`, instala `requirements.txt` e executa `python main.py` com o backend `Agg` do matplotlib, sem janela gráfica. Para recuperar as figuras no host, monte a pasta `Results`:
+Tanto o piloto quanto o experimento podem ser executados para **um único regime**, o que dá seis fluxos: piloto e experimento, cada um para `none`, `transaction` e `wealth`. Cada fluxo tem protocolo, manifesto, bloqueio de diretório, retomada e análise próprios, e simula somente as configurações do seu regime: 1 para `none` e 4 (uma por alíquota de `TAX_GRID`) para `transaction` e para `wealth`. Assim, é possível executar ou ampliar o horizonte de um regime sem tocar nos outros dois.
+
+A opção `--regime {none,transaction,wealth}` é aceita pelos subcomandos `simulate`, `analyze` e `all` de `experiments.run_pilot` e `experiments.run_experiment`. Um valor fora desses três é recusado antes de qualquer escrita em disco.
+
+| Fluxo | Alvo `make` (executa `all`) | CLI equivalente |
+|---|---|---|
+| Piloto `none` | `make pilot-none` | `python -m experiments.run_pilot all --regime none --pilot-id pilot-none` |
+| Piloto `transaction` | `make pilot-transaction` | `python -m experiments.run_pilot all --regime transaction --pilot-id pilot-transaction` |
+| Piloto `wealth` | `make pilot-wealth` | `python -m experiments.run_pilot all --regime wealth --pilot-id pilot-wealth` |
+| Experimento `none` | `make experiment-none` | `python -m experiments.run_experiment all --regime none --experiment-id principal` |
+| Experimento `transaction` | `make experiment-transaction` | `python -m experiments.run_experiment all --regime transaction --experiment-id principal` |
+| Experimento `wealth` | `make experiment-wealth` | `python -m experiments.run_experiment all --regime wealth --experiment-id principal` |
+
+Os alvos de piloto por regime aceitam as mesmas variáveis de `make pilot` (`PILOT_ID`, `PILOT_RESULTS_ROOT`, `STABILITY_CONFIG`, `PILOT_R`, `PILOT_N`, `PILOT_T`, `PILOT_SEED` e `PILOT_MAX_WORKERS`). Os de experimento aceitam `EXPERIMENT_ID` e `RESULTS_ROOT`. Exemplos:
 
 ```bash
-docker build -t yard-sale-com-impostos .
-docker run --rm -v "$(pwd)/Results:/app/Results" yard-sale-com-impostos
+make pilot-wealth PILOT_ID=pilot-t1200 PILOT_T=1200 PILOT_MAX_WORKERS=4
+make experiment-transaction EXPERIMENT_ID=principal
 ```
+
+Para recriar a análise de um regime somente a partir dos dados brutos, sem simular, use os alvos `analyze-pilot-none`, `analyze-pilot-transaction`, `analyze-pilot-wealth`, `analyze-experiment-none`, `analyze-experiment-transaction` e `analyze-experiment-wealth`, com o mesmo `PILOT_ID` ou `EXPERIMENT_ID` da simulação:
+
+```bash
+make analyze-pilot-wealth PILOT_ID=pilot-t1200
+make analyze-experiment-none EXPERIMENT_ID=principal
+```
+
+Se o diretório do regime não tiver todos os resultados simulados, `analyze` termina com erro e não cria nada. Para verificar a integração dos três pilotos por regime, `make regime-flows-smoke` executa `none`, `transaction` e `wealth` em sequência com R=2, N=20 e T=8 (`REGIME_SMOKE_ID`, padrão `regime-smoke`) e para no primeiro que falhar. Como o smoke, ele não fornece evidência científica.
+
+Ao terminar, cada execução com `--regime` imprime um resumo com o regime, o total de cenários, os contadores `completed`, `skipped` e `failed` e o diretório do fluxo. Se `failed` for maior que zero, o código de saída é diferente de zero. O `timing.json` do fluxo registra o nome do regime e as durações de simulação e de análise.
+
+### Layout de diretórios
+
+Com `--regime`, o fluxo grava somente em `regimes/<regime>/`, dentro do diretório do identificador:
+
+```text
+Results/pilots/<pilot_id>/regimes/none/
+Results/pilots/<pilot_id>/regimes/transaction/
+Results/pilots/<pilot_id>/regimes/wealth/
+Results/experiments/<experiment_id>/regimes/none/
+Results/experiments/<experiment_id>/regimes/transaction/
+Results/experiments/<experiment_id>/regimes/wealth/
+```
+
+Cada diretório de regime tem o mesmo conjunto de artefatos do fluxo conjunto (`protocol.json`, `manifest.json`, `raw/`, `tables/`, `figures/`, `report.md` e `timing.json`), restrito às configurações do regime. O `protocol.json` registra o regime e as tags das configurações. O `report.md` informa o regime e, no piloto, o `t_horizon`. No experimento, as comparações entre regimes (por exemplo, as diferenças pareadas `wealth − transaction`) não são geradas, e o `report.md` declara isso.
+
+Os três regimes de um mesmo identificador podem ser executados ao mesmo tempo, cada um em seu terminal, pois o bloqueio de diretório é por regime. Duas execuções simultâneas do mesmo regime e identificador são recusadas, com o `pid` da execução ativa na mensagem de erro. A memória é planejada considerando apenas os cenários do regime executado. As entradas comuns derivam de `base_seed`, do número de realizações, de `N` e do horizonte, e não dependem do regime. Por isso, um regime executado sozinho produz os mesmos resultados, bit a bit, que produziria na execução conjunta.
+
+### Coexistência com os diretórios existentes
+
+A execução **sem** `--regime` continua igual: roda os nove cenários e grava em `Results/pilots/<pilot_id>/` ou `Results/experiments/<experiment_id>/` (diretórios legados), com o mesmo conjunto de arquivos e o mesmo hash de protocolo de antes. Os alvos `pilot`, `analyze-pilot`, `pilot-smoke`, `experiment`, `analyze-experiment` e `experiment-smoke` não mudaram. Pilotos e experimentos já existentes, como `pilot-t600-2t1200` e `pilot-t2400-2t4800`, não são alterados por nenhum fluxo por regime.
+
+Um fluxo por regime nunca escreve em um diretório legado. Se o identificador informado já corresponde a um diretório legado, a execução termina com erro e sem modificar nada. Nesse caso, escolha um identificador novo.
+
+### Ampliar o horizonte de um único regime
+
+O procedimento abaixo amplia o horizonte do piloto de `wealth` de `T=600` para `T=1200` (`2T=2400`) sem reexecutar `none` nem `transaction`. Para outro regime, troque `wealth` por `none` ou `transaction`. O horizonte `T` faz parte do protocolo, e um identificador existente com `T` diferente é recusado. Por isso, cada horizonte precisa de um `--pilot-id` novo.
+
+1. Execute o regime com o horizonte atual, se ainda não houver resultado, e confira o status de estabilidade (`joint_status`) por configuração em `tables/stability_status.csv`:
+
+   ```bash
+   python -m experiments.run_pilot all --regime wealth --pilot-id pilot-t600 --t-horizon 600 --stability-config config/stability_margins.example.json
+   # ou: make pilot-wealth PILOT_ID=pilot-t600 PILOT_T=600
+   cat Results/pilots/pilot-t600/regimes/wealth/tables/stability_status.csv
+   ```
+
+2. Se alguma configuração não estiver `stabilized`, execute o mesmo regime com um novo identificador e o `--t-horizon` maior. Mantenha os demais parâmetros (`--n-realizations`, `--n-agents`, `--base-seed`) e o arquivo de margens, ou o protocolo muda:
+
+   ```bash
+   python -m experiments.run_pilot all --regime wealth --pilot-id pilot-t1200 --t-horizon 1200 --stability-config config/stability_margins.example.json --max-workers 4
+   # ou: make pilot-wealth PILOT_ID=pilot-t1200 PILOT_T=1200 PILOT_MAX_WORKERS=4
+   ```
+
+3. Se a execução for interrompida, repita exatamente o mesmo comando. Ela retoma os cenários pendentes e ignora os já concluídos e válidos.
+
+4. Para recriar tabelas, figuras e `report.md` somente a partir dos dados brutos, sem simular:
+
+   ```bash
+   python -m experiments.run_pilot analyze --regime wealth --pilot-id pilot-t1200
+   # ou: make analyze-pilot-wealth PILOT_ID=pilot-t1200
+   ```
+
+5. Leia o resultado no diretório do novo fluxo. Os dados brutos ficam em `raw/` e a análise em `tables/`, `figures/` e `report.md`:
+
+   ```text
+   Results/pilots/pilot-t1200/regimes/wealth/
+   ```
+
+   O `tables/stability_status.csv` desse diretório traz o `joint_status` de cada configuração de `wealth` em `T=1200`. Se ainda não estabilizar, repita os passos 2 a 5 com um `--pilot-id` novo e um horizonte maior.
+
+Os diretórios `Results/pilots/pilot-t600/` e dos demais regimes ficam intactos. Se `PILOT_RESULTS_ROOT` ou `--results-root` for diferente de `Results/pilots`, o resultado fica em `<results-root>/pilot-t1200/regimes/wealth/`. O experimento segue o mesmo padrão: use um `--experiment-id` novo e as opções `--n-steps`, `--transient-start` e `--analysis-end` maiores, e leia `Results/experiments/<experiment_id>/regimes/<regime>/`.
 
 ## Testes
 

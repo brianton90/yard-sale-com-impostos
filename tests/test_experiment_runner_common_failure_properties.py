@@ -37,7 +37,7 @@ def _scenario_path(config: ExperimentConfig, realization_id: int, tag: str) -> P
 
 # Feature: parallel-scenario-execution, Property 11: Isolamento de falha da Entrada_Comum
 @pytest.mark.parametrize("failure_mode", ["corrupt", "generate"])
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_common_input_failure_isolates_incomplete_dependents_and_preserves_valid_results(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

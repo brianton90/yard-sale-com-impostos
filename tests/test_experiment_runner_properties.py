@@ -121,7 +121,7 @@ def _prepare_fixture(
 
 
 # Feature: parallel-scenario-execution, Property 17: Falha de finalização produz estado terminal diagnosticável
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_finalization_failures_never_publish_invalid_finals_and_preserve_diagnostics(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

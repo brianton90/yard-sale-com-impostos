@@ -237,7 +237,9 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
             })
 
     paired_rows: list[dict[str, Any]] = []
-    for tax_rate in config.tax_rates:
+    # Comparação wealth - transaction exige os dois regimes; é omitida em fluxo por regime.
+    paired_tax_rates = config.tax_rates if config.regime is None else ()
+    for tax_rate in paired_tax_rates:
         wealth_tag = keys_by_tag[f"wealth_tau{tax_rate:g}"].tag
         transaction_tag = keys_by_tag[f"transaction_tau{tax_rate:g}"].tag
         for metric in METRICS:
@@ -277,7 +279,10 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
             })
 
     lorenz_rows: list[dict[str, Any]] = []
-    for tag in LORENZ_TAGS:
+    configured_tags = set(keys_by_tag)
+    lorenz_tags = tuple(tag for tag in LORENZ_TAGS if tag in configured_tags)
+    mobility_tags = tuple(tag for tag in MOBILITY_TAGS if tag in configured_tags)
+    for tag in lorenz_tags:
         curves: list[np.ndarray] = []
         population_share: np.ndarray | None = None
         for realization_id in range(config.n_realizations):
@@ -305,7 +310,7 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
     boundary_rows: list[dict[str, Any]] = []
     mobility_means: dict[str, np.ndarray] = {}
     mobility_end = config.transient_start + config.mobility_delta
-    for tag in MOBILITY_TAGS:
+    for tag in mobility_tags:
         matrices: list[np.ndarray] = []
         counts_by_realization: list[np.ndarray] = []
         for realization_id in range(config.n_realizations):
@@ -360,6 +365,12 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
                     "interpretation": config.interpretation,
                 })
 
+    if config.regime is not None:
+        return _write_regime_outputs(
+            config, experiment_dir, tables_dir, figures_dir,
+            series_rows, summary_rows, diagnostic_rows, lorenz_rows,
+            mobility_rows, boundary_rows, mobility_means, lorenz_tags, mobility_tags, mobility_end,
+        )
     _write_csv(tables_dir / "series_mean_se.csv", series_rows, list(series_rows[0]))
     _write_csv(tables_dir / "metric_summary.csv", summary_rows, list(summary_rows[0]))
     _write_markdown(
@@ -398,4 +409,80 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
         experiment_dir=experiment_dir,
         tables=tuple(tables_dir / name for name in TABLE_NAMES),
         figures=tuple(figures_dir / name for name in FIGURE_NAMES),
+    )
+
+
+def _write_regime_outputs(
+    config: ExperimentConfig,
+    experiment_dir: Path,
+    tables_dir: Path,
+    figures_dir: Path,
+    series_rows: list[dict[str, Any]],
+    summary_rows: list[dict[str, Any]],
+    diagnostic_rows: list[dict[str, Any]],
+    lorenz_rows: list[dict[str, Any]],
+    mobility_rows: list[dict[str, Any]],
+    boundary_rows: list[dict[str, Any]],
+    mobility_means: dict[str, np.ndarray],
+    lorenz_tags: tuple[str, ...],
+    mobility_tags: tuple[str, ...],
+    mobility_end: int,
+) -> ReportSummary:
+    """Escreve só as saídas que dependem exclusivamente do regime do fluxo."""
+    assert config.regime is not None
+    tables: list[Path] = []
+    figures: list[Path] = []
+    csv_outputs = (
+        ("series_mean_se.csv", series_rows),
+        ("metric_summary.csv", summary_rows),
+        ("diagnostics.csv", diagnostic_rows),
+        ("lorenz_mean_se.csv", lorenz_rows),
+        ("mobility_matrices.csv", mobility_rows),
+        ("boundary_ties.csv", boundary_rows),
+    )
+    for name, rows in csv_outputs:
+        if not rows:
+            continue
+        _write_csv(tables_dir / name, rows, list(rows[0]))
+        tables.append(tables_dir / name)
+    _write_markdown(
+        tables_dir / "metric_summary.md", summary_rows,
+        ["configuration_tag", "metric", "mean ± EP", "window_start", "window_end", "n_realizations", "interpretation"],
+    )
+    tables.append(tables_dir / "metric_summary.md")
+    title_suffix = (
+        f"regime {config.regime}, R={config.n_realizations}, "
+        f"janela [{config.transient_start}, {config.analysis_end}], tempo finito (not_assessed)"
+    )
+    plot_mean_series(series_rows, figures_dir / "series_mean_se.png", f"Séries médias ± EP — {title_suffix}")
+    figures.append(figures_dir / "series_mean_se.png")
+    if config.regime != "none":
+        plot_metrics_vs_tau(summary_rows, figures_dir / "metrics_vs_tau.png", f"Métricas por alíquota — {title_suffix}")
+        figures.append(figures_dir / "metrics_vs_tau.png")
+    if lorenz_rows:
+        plot_lorenz(
+            lorenz_rows, figures_dir / "lorenz_selected.png",
+            f"Curvas de Lorenz em t={config.analysis_end} — regime {config.regime}, tempo finito (not_assessed)",
+        )
+        figures.append(figures_dir / "lorenz_selected.png")
+    for tag in mobility_tags:
+        plot_mobility(
+            mobility_means[tag], figures_dir / f"mobility_{tag}.png",
+            f"Mobilidade {tag}: t={config.transient_start}→{mobility_end} — tempo finito",
+        )
+        figures.append(figures_dir / f"mobility_{tag}.png")
+    tags = ", ".join(key.tag for key in config.configurations)
+    (experiment_dir / "report.md").write_text(
+        "# Relatório do experimento por regime\n\n"
+        f"Regime: {config.regime}\n\n"
+        f"Configurações analisadas: {tags}\n\n"
+        f"Protocolo: R={config.n_realizations}, N={config.n_agents}, T={config.n_steps}, "
+        f"janela [{config.transient_start}, {config.analysis_end}].\n\n"
+        "As comparações entre regimes não foram geradas: este fluxo contém só as configurações "
+        "do próprio regime, então `paired_differences` (wealth - transaction) e a linha de base "
+        "`none` em `metrics_vs_tau` foram omitidas.\n",
+        encoding="utf-8",
+    )
+    return ReportSummary(
+        experiment_dir=experiment_dir, tables=tuple(tables), figures=tuple(figures),
     )

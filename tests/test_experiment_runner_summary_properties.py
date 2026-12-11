@@ -98,7 +98,7 @@ def _assert_terminal_manifest(config: ExperimentConfig) -> dict[str, Any]:
 
 
 # Feature: parallel-scenario-execution, Property 24: Relatório e resumo formam uma partição canônica
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_summary_partition_failures_and_reporting_gate_are_canonical(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

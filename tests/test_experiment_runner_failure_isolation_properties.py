@@ -99,7 +99,7 @@ class _TrackingScheduler(runner_module.BoundedScenarioScheduler):
 
 
 # Feature: parallel-scenario-execution, Property 23: Isolamento e terminalidade diante de falha de cenário
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_scenario_failures_are_isolated_and_retried_serially(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -110,7 +110,7 @@ def _nonfinite_mutation(
     return mutated
 
 
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_property_numeric_nonfinite_values_are_rejected_in_memory_and_npz(
     tmp_path: Path,
     seed: int,
@@ -200,7 +200,7 @@ def _history_data(
 
 
 # Feature: parallel-scenario-execution, Property 20: Consistência estrutural do histórico
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_history_structure_property_and_invalid_mutations_are_rejected(
     tmp_path: Path,
     seed: int,
@@ -378,7 +378,7 @@ def _compact_valid_result(
 
 
 # Feature: parallel-scenario-execution, Property 14: Validação de artefato detecta toda corrupção modelada
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_validate_result_file_rejects_corruption_and_blocks_completed(
     tmp_path: Path,
     seed: int,

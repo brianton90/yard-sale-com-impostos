@@ -350,7 +350,7 @@ def test_resume_classification_is_canonical_and_preserves_valid_finals(
         protocol_sha256=protocol_hash,
         manifest_manager=manager,
         manifest_path=manifest_path,
-        common_inputs=common_inputs,
+        common_hashes={rid: ci.common_hash for rid, ci in common_inputs.items()},
     )
 
     assert skipped == 14

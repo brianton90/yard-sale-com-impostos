@@ -27,6 +27,7 @@ from experiments.pilot_configuration import (
     stability_margins_from_document,
     validate_pilot_directory,
 )
+from experiments.regime_flow import timing_fields
 from experiments.pilot_validation import load_and_validate_common, validate_result_file
 from experiments.storage import atomic_write_json, atomic_write_text, read_json
 from visualization.pilot_plots import plot_final_windows_comparison, plot_series_to_2t
@@ -156,6 +157,7 @@ def _timing_document(
     analysis_seconds: float,
     simulation_summary: dict[str, Any] | None,
     total_seconds: float | None,
+    regime: str | None = None,
 ) -> dict[str, Any]:
     prior_path = pilot_dir / "timing.json"
     prior = read_json(prior_path) if prior_path.exists() else {}
@@ -173,6 +175,9 @@ def _timing_document(
         document = {**prior, **document}
     if simulation_summary is not None:
         document["simulation"] = simulation_summary
+    simulation = document.get("simulation")
+    simulation_seconds = simulation.get("wall_seconds") if isinstance(simulation, dict) else None
+    document.update(timing_fields(regime, simulation_seconds, analysis_seconds))
     if total_seconds is not None:
         document["all_command_seconds"] = total_seconds
     return document
@@ -263,9 +268,17 @@ def generate_pilot_report(
         f"| {row['configuration_tag']} | {row['metric']} | {row['metric_status']} | {row['joint_status']} |"
         for row in status_rows
     )
+    regime_header = ""
+    if config.regime is not None:
+        regime_header = (
+            f"Regime: {config.regime}\n\n"
+            f"Configurações analisadas: {', '.join(key.tag for key in config.configurations)}\n\n"
+            f"t_horizon: {config.t_horizon}\n\n"
+        )
     atomic_write_text(
         report_path,
         "# Relatório de estabilidade do piloto\n\n"
+        f"{regime_header}"
         f"Protocolo provisório: R={config.n_realizations}, N={config.n_agents}, T={config.t_horizon}, 2T={config.n_steps}. "
         f"Hash do protocolo: `{protocol_document(config, margins)['protocol_sha256']}`. "
         f"Hash das margens: `{margins.sha256}`.\n\n"
@@ -281,6 +294,7 @@ def generate_pilot_report(
     timing_path = pilot_dir / "timing.json"
     atomic_write_json(timing_path, _timing_document(
         pilot_dir, outputs, started_at, analysis_seconds, simulation_summary, total_seconds,
+        config.regime,
     ))
     return PilotReportSummary(
         pilot_dir=pilot_dir, tables=tuple(tables_dir / name for name in TABLE_NAMES),

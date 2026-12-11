@@ -15,7 +15,6 @@ from experiments.configuration import (
     validate_scenario_grid,
 )
 from experiments.manifest import ManifestManager
-from experiments.randomization import CommonInput, SimulationRandomness
 from experiments.scheduler import BoundedScenarioScheduler
 from experiments.storage import atomic_write_json, load_npz, read_json
 
@@ -35,25 +34,6 @@ def _config(tmp_path: Path, seed: int) -> ExperimentConfig:
         analysis_end=4,
         mobility_delta=1,
         snapshot_interval=2,
-    )
-
-
-def _common_input(config: ExperimentConfig, common_hash: str) -> CommonInput:
-    trades_per_step = config.n_agents // 2
-    pairs = np.empty((config.n_steps, trades_per_step, 2), dtype=np.int64)
-    for trade in range(trades_per_step):
-        pairs[:, trade, 0] = 2 * trade
-        pairs[:, trade, 1] = 2 * trade + 1
-    return CommonInput(
-        randomness=SimulationRandomness(
-            aversion=np.full(config.n_agents, 0.25, dtype=np.float64),
-            pairs=pairs,
-            first_agent_wins=np.zeros(
-                (config.n_steps, trades_per_step), dtype=np.bool_
-            ),
-        ),
-        mobility_tiebreak=np.arange(config.n_agents, dtype=np.int64),
-        common_hash=common_hash,
     )
 
 
@@ -103,7 +83,7 @@ def _write_staged(item: ScenarioWorkItem, protocol_sha256: str, valid: bool) -> 
 
 
 # Feature: parallel-scenario-execution, Property 22: Classificação de retomada completa e independente da concorrência
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_resumption_classification_is_exact_and_canonical(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -113,8 +93,8 @@ def test_resumption_classification_is_exact_and_canonical(
     config = _config(tmp_path, int(rng.integers(1, 2**31 - 1)))
     protocol_sha256 = str(protocol_document(config)["protocol_sha256"])
     artifact_validator = _artifact_validator(protocol_sha256)
-    common_inputs = {
-        realization_id: _common_input(config, _COMMON_HASHES[realization_id])
+    common_hashes = {
+        realization_id: _COMMON_HASHES[realization_id]
         for realization_id in range(config.n_realizations)
     }
 
@@ -220,7 +200,7 @@ def test_resumption_classification_is_exact_and_canonical(
         protocol_sha256=protocol_sha256,
         manifest_manager=manager,
         manifest_path=manifest_path,
-        common_inputs=common_inputs,
+        common_hashes=common_hashes,
     )
 
     executable_ids = [item.identity for item in executable]

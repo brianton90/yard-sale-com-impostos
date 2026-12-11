@@ -13,6 +13,13 @@ from experiments.pilot_configuration import (
     validate_pilot_id,
     validate_pilot_results_root,
 )
+from config import REGIMES
+from experiments.regime_flow import (
+    exit_code_for_failed,
+    format_run_summary,
+    regime_flow_directory,
+    timing_fields,
+)
 from experiments.storage import atomic_write_json, read_json
 
 
@@ -23,6 +30,10 @@ def _utc_now() -> str:
 def _add_location_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--pilot-id", default="main", help="identificador seguro do piloto")
     parser.add_argument("--results-root", default="Results/pilots", help="diretório que contém os pilotos")
+    parser.add_argument(
+        "--regime", choices=REGIMES, default=None,
+        help="restringe o fluxo a um regime (padrão: todos os regimes)",
+    )
 
 
 def _add_simulation_arguments(parser: argparse.ArgumentParser) -> None:
@@ -59,7 +70,18 @@ def _config_from_args(args: argparse.Namespace) -> PilotConfig:
         "n_realizations": args.n_realizations, "n_agents": args.n_agents,
         "t_horizon": args.t_horizon, "base_seed": args.base_seed,
     }
-    return PilotConfig(**values)
+    return PilotConfig(regime=args.regime, **values)
+
+
+def _has_simulated_results(pilot_dir: Path) -> bool:
+    """Indica se o diretório do fluxo contém protocolo, manifesto e resultados brutos."""
+    raw = pilot_dir / "raw"
+    return (
+        (pilot_dir / "protocol.json").is_file()
+        and (pilot_dir / "manifest.json").is_file()
+        and raw.is_dir()
+        and any(path.name != "common_inputs.npz" for path in raw.rglob("*.npz"))
+    )
 
 
 def _mib(value: int | None) -> str:
@@ -68,6 +90,7 @@ def _mib(value: int | None) -> str:
 
 def _record_simulation_timing(
     pilot_dir: Path, summary: Any, started_at: str, seconds: float, max_workers: int = 1,
+    regime: str | None = None,
 ) -> dict[str, Any]:
     path = pilot_dir / "timing.json"
     prior = read_json(path) if path.exists() else {}
@@ -83,6 +106,7 @@ def _record_simulation_timing(
         "max_workers": max_workers,
         "total": summary.total,
     }
+    document.update(timing_fields(regime, simulation_seconds=seconds))
     document["timing_note"] = "T é prefixo da trajetória 2T; não há duração separada inventada para T."
     atomic_write_json(path, document)
     return document["simulation"]
@@ -92,7 +116,10 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     pilot_id = validate_pilot_id(args.pilot_id)
     results_root = validate_pilot_results_root(args.results_root)
-    pilot_dir = validate_pilot_directory(Path(results_root) / pilot_id)
+    regime = args.regime
+    pilot_dir = validate_pilot_directory(
+        regime_flow_directory(Path(results_root) / pilot_id, regime)
+    )
     all_started = time.perf_counter()
     simulation_summary: dict[str, Any] | None = None
 
@@ -107,12 +134,15 @@ def main(argv: list[str] | None = None) -> int:
         summary = run_pilot(_config_from_args(args), margins, execution=execution)
         simulation_summary = _record_simulation_timing(
             summary.pilot_dir, summary, started_at, time.perf_counter() - phase_started,
-            execution.max_workers,
+            execution.max_workers, regime,
         )
         print(
-            f"simulação 2T: total={summary.total}, completed={summary.completed}, "
-            f"skipped={summary.skipped}, simulation_seconds={summary.simulation_seconds:.6f}, "
-            f"diretório={summary.pilot_dir}, failed={summary.failed}, "
+            "simulação 2T: "
+            + format_run_summary(
+                regime, summary.total, summary.completed, summary.skipped,
+                summary.failed, summary.pilot_dir,
+            )
+            + f", simulation_seconds={summary.simulation_seconds:.6f}, "
             f"slots={summary.slots}, threads_numba={summary.threads_numba}"
         )
         print(
@@ -121,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
             f"disponível_MiB={_mib(summary.memory_available_bytes)}"
         )
         if args.command == "simulate":
-            return 1 if summary.failed else 0
+            return exit_code_for_failed(summary.failed)
         if summary.failed:
             print("análise: ignorada porque a execução contém cenários failed", file=sys.stderr)
             return 1
@@ -132,6 +162,14 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:
             print(f"análise: ignorada; artefatos inválidos: {error}", file=sys.stderr)
             return 1
+
+    if args.command == "analyze" and not _has_simulated_results(pilot_dir):
+        print(
+            f"análise: sem resultados simulados para regime={regime or 'all'} em {pilot_dir}; "
+            "execute 'simulate' antes de 'analyze'",
+            file=sys.stderr,
+        )
+        return 1
 
     if args.command in ("analyze", "all"):
         from analysis.pilot_reporting import generate_pilot_report

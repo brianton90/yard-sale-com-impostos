@@ -11,9 +11,11 @@ PILOT_N ?= 10000
 PILOT_T ?= 300
 PILOT_SEED ?= 2025
 PILOT_MAX_WORKERS ?= 1
+REGIME_SMOKE_ID ?= regime-smoke
 
 .DEFAULT_GOAL := help
-.PHONY: help install run test experiment analyze-experiment experiment-smoke pilot analyze-pilot pilot-smoke clean
+.PHONY: help install run test experiment analyze-experiment experiment-smoke pilot analyze-pilot pilot-smoke clean \
+	pilot-none pilot-transaction pilot-wealth experiment-none experiment-transaction experiment-wealth analyze-pilot-none analyze-pilot-transaction analyze-pilot-wealth analyze-experiment-none analyze-experiment-transaction analyze-experiment-wealth regime-flows-smoke
 
 help: ## Lista os alvos disponíveis
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-20s %s\n", $$1, $$2}'
@@ -50,6 +52,47 @@ analyze-pilot: install ## Recria a análise do piloto somente dos dados brutos
 
 pilot-smoke: install ## Executa os nove cenários do piloto com R=2, N=20, T=8
 	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations 2 --n-agents 20 --t-horizon 8 --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
+
+pilot-none: install ## Executa ou retoma o piloto somente do regime none
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --regime none --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations "$(PILOT_R)" --n-agents "$(PILOT_N)" --t-horizon "$(PILOT_T)" --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
+
+pilot-transaction: install ## Executa ou retoma o piloto somente do regime transaction
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --regime transaction --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations "$(PILOT_R)" --n-agents "$(PILOT_N)" --t-horizon "$(PILOT_T)" --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
+
+pilot-wealth: install ## Executa ou retoma o piloto somente do regime wealth
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --regime wealth --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations "$(PILOT_R)" --n-agents "$(PILOT_N)" --t-horizon "$(PILOT_T)" --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)"
+
+experiment-none: install ## Executa ou retoma o experimento somente do regime none
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment all --regime none --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+experiment-transaction: install ## Executa ou retoma o experimento somente do regime transaction
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment all --regime transaction --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+experiment-wealth: install ## Executa ou retoma o experimento somente do regime wealth
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment all --regime wealth --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+analyze-pilot-none: install ## Recria a análise do piloto do regime none
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot analyze --regime none --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)"
+
+analyze-pilot-transaction: install ## Recria a análise do piloto do regime transaction
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot analyze --regime transaction --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)"
+
+analyze-pilot-wealth: install ## Recria a análise do piloto do regime wealth
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot analyze --regime wealth --pilot-id "$(PILOT_ID)" --results-root "$(PILOT_RESULTS_ROOT)"
+
+analyze-experiment-none: install ## Recria a análise do experimento do regime none
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment analyze --regime none --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+analyze-experiment-transaction: install ## Recria a análise do experimento do regime transaction
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment analyze --regime transaction --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+analyze-experiment-wealth: install ## Recria a análise do experimento do regime wealth
+	MPLBACKEND=Agg $(BIN)/python -m experiments.run_experiment analyze --regime wealth --experiment-id "$(EXPERIMENT_ID)" --results-root "$(RESULTS_ROOT)"
+
+regime-flows-smoke: install ## Executa os três pilotos por regime com R=2, N=20, T=8
+	@set -e; for r in none transaction wealth; do \
+		MPLBACKEND=Agg $(BIN)/python -m experiments.run_pilot all --regime $$r --pilot-id "$(REGIME_SMOKE_ID)" --results-root "$(PILOT_RESULTS_ROOT)" --stability-config "$(STABILITY_CONFIG)" --n-realizations 2 --n-agents 20 --t-horizon 8 --base-seed "$(PILOT_SEED)" --max-workers "$(PILOT_MAX_WORKERS)" || exit $$?; \
+	done
 
 clean: ## Remove venv e caches
 	rm -rf $(VENV) .pytest_cache

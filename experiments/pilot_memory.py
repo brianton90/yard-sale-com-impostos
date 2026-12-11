@@ -2,26 +2,23 @@
 
 from dataclasses import dataclass
 from math import ceil, floor
-from pathlib import Path
 import sys
 
 import numpy as np
 
 from experiments.configuration import ExecutionConfig, MemoryEstimate
+from experiments.memory import _INTERPRETER_BASE_BYTES, read_available_memory_bytes
 from experiments.pilot_configuration import PilotConfig
 
+# `read_available_memory_bytes` é reexportado de experiments.memory.
+__all__ = [
+    "PilotMemoryPlan",
+    "estimate_pilot_memory",
+    "plan_pilot_memory",
+    "read_available_memory_bytes",
+]
 
-_MEMINFO_PATH = Path("/proc/meminfo")
-_CGROUP_LIMIT_PATHS = (
-    Path("/sys/fs/cgroup/memory.max"),  # cgroup v2
-    Path("/sys/fs/cgroup/memory.high"),  # cgroup v2
-    Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),  # cgroup v1
-)
 
-# RSS medida (/proc/self/status, VmRSS) de um processo que importa numpy, numba,
-# matplotlib, experiments.* e simulation.engine: ~100 MiB (9 MiB do interpretador
-# puro, ~88 MiB após importar numpy/numba/experiments). Arredondada para 128 MiB.
-_INTERPRETER_BASE_BYTES = 128 << 20
 # Geração: o pico excede o array final `pairs` em ~0.7x (first/second + stack).
 _GENERATION_EXTRA_PAIRS_FACTOR = 0.7
 # Carga: load_npz faz np.load + .copy() por array, então o pico excede a cópia
@@ -30,7 +27,6 @@ _GENERATION_EXTRA_PAIRS_FACTOR = 0.7
 _LOAD_EXTRA_COMMON_FACTOR = 1.0
 _SERIALIZATION_MARGIN_FRACTION = 0.10
 _MIN_SERIALIZATION_MARGIN_BYTES = 1 << 20
-_SCENARIOS_PER_REALIZATION = 9
 
 _FLOAT = np.dtype(np.float64).itemsize
 _INT = np.dtype(np.int64).itemsize
@@ -54,41 +50,6 @@ class PilotMemoryPlan:
     budget_bytes: int
     available_bytes: int | None
     degraded: bool
-
-
-def _parse_limit(text: str) -> int | None:
-    """Devolve o limite em bytes, ou None quando ilimitado (`max`)."""
-    value = text.strip()
-    if value == "max":
-        return None
-    parsed = int(value)
-    if parsed < 0:
-        raise ValueError("limite negativo")
-    return parsed
-
-
-def read_available_memory_bytes() -> int | None:
-    """Lê MemAvailable, limitado pelo cgroup quando menor; None em qualquer falha."""
-    try:
-        available: int | None = None
-        for line in _MEMINFO_PATH.read_text(encoding="ascii").splitlines():
-            if line.startswith("MemAvailable:"):
-                fields = line.split()
-                if len(fields) != 3 or fields[2] != "kB":
-                    return None
-                available = int(fields[1]) * 1024
-                break
-        if available is None or available < 0:
-            return None
-        for path in _CGROUP_LIMIT_PATHS:
-            if not path.exists():
-                continue
-            limit = _parse_limit(path.read_text(encoding="ascii"))
-            if limit is not None and limit < available:
-                available = limit
-        return available
-    except Exception:
-        return None
 
 
 def estimate_pilot_memory(
@@ -192,7 +153,7 @@ def plan_pilot_memory(
     max_workers = execution.max_workers
     u_max = min(
         config.n_realizations,
-        ceil((max_workers - 1) / _SCENARIOS_PER_REALIZATION) + 1,
+        ceil((max_workers - 1) / len(config.configurations)) + 1,
     )
     available = read_available_memory_bytes()
 

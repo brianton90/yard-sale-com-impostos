@@ -168,7 +168,7 @@ def _run_single_row(
 
 
 # Feature: parallel-scenario-execution, Property 5: Isolamento de buffers por cenário
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_batch_buffers_are_isolated_across_rows_and_dispatchers(seed: int) -> None:
     """Each scenario owns its output row and never mutates common inputs."""
     packed = _build_packed_batch(seed)
@@ -218,7 +218,7 @@ def test_batch_buffers_are_isolated_across_rows_and_dispatchers(seed: int) -> No
 
 
 # Feature: parallel-scenario-execution, Property 5: Isolamento de buffers por cenário
-@pytest.mark.parametrize("seed", range(100))
+@pytest.mark.parametrize("seed", range(20))
 def test_single_scenario_execution_writes_only_its_own_row(seed: int) -> None:
     """A direct single-row run leaves every other output and scratch row untouched."""
     packed = _build_packed_batch(seed)

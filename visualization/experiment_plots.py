@@ -48,16 +48,19 @@ def plot_metrics_vs_tau(rows: list[dict[str, Any]], output_path: Path, title: st
     fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
     for ax, metric in zip(axes.ravel(), METRICS):
         metric_rows = [row for row in rows if row["metric"] == metric]
-        none = next(row for row in metric_rows if row["regime"] == "none")
-        baseline = float(none["mean"])
-        baseline_se = float(none["standard_error"])
-        ax.axhline(baseline, color="black", linestyle="--", linewidth=1, label="none")
-        ax.axhspan(baseline - baseline_se, baseline + baseline_se, color="black", alpha=0.08)
+        none = next((row for row in metric_rows if row["regime"] == "none"), None)
+        if none is not None:  # fluxo por regime não tem a linha de base
+            baseline = float(none["mean"])
+            baseline_se = float(none["standard_error"])
+            ax.axhline(baseline, color="black", linestyle="--", linewidth=1, label="none")
+            ax.axhspan(baseline - baseline_se, baseline + baseline_se, color="black", alpha=0.08)
         for regime in ("wealth", "transaction"):
             selected = sorted(
                 (row for row in metric_rows if row["regime"] == regime),
                 key=lambda row: float(row["tax_rate"]),
             )
+            if not selected:
+                continue
             tau = [float(row["tax_rate"]) for row in selected]
             mean = [float(row["mean"]) for row in selected]
             se = [float(row["standard_error"]) for row in selected]

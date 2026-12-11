@@ -5,8 +5,13 @@ from pathlib import Path
 import re
 from typing import Any
 
-from config import TAX_GRID, SimulationConfig
-from experiments.configuration import ConfigurationKey, build_configurations
+from config import REGIMES, TAX_GRID, SimulationConfig
+from experiments.configuration import (
+    ConfigurationKey,
+    build_configurations,
+    filter_configurations_by_regime,
+)
+from experiments.regime_flow import regime_flow_directory
 from experiments.storage import json_sha256
 
 
@@ -190,10 +195,17 @@ class PilotConfig:
     nonnegative_tolerance: float = 1e-12
     cash_tolerance: float = 1e-12
     tax_rates: tuple[float, ...] = TAX_GRID
+    regime: str | None = None
 
     def __post_init__(self) -> None:
         validate_pilot_id(self.pilot_id)
         validate_pilot_results_root(self.results_root)
+        if self.regime is not None and (
+            not isinstance(self.regime, str) or self.regime not in REGIMES
+        ):
+            raise ValueError(
+                f"regime deve ser um de {REGIMES} ou None, recebido: {self.regime!r}"
+            )
         if not _is_int(self.n_realizations) or self.n_realizations < 2:
             raise ValueError("n_realizations deve ser inteiro >= 2")
         if not _is_int(self.n_agents) or self.n_agents < 2:
@@ -218,7 +230,9 @@ class PilotConfig:
 
     @property
     def configurations(self) -> tuple[ConfigurationKey, ...]:
-        return build_configurations(self.tax_rates)
+        return filter_configurations_by_regime(
+            build_configurations(self.tax_rates), self.regime
+        )
 
     @property
     def n_steps(self) -> int:
@@ -226,7 +240,9 @@ class PilotConfig:
 
     @property
     def pilot_dir(self) -> Path:
-        return Path(self.results_root) / self.pilot_id
+        return validate_pilot_directory(
+            regime_flow_directory(Path(self.results_root) / self.pilot_id, self.regime)
+        )
 
     @property
     def required_snapshot_steps(self) -> tuple[int, ...]:
@@ -245,6 +261,8 @@ class PilotConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        if self.regime is None:
+            del data["regime"]
         data["tax_rates"] = list(self.tax_rates)
         data["configuration_tags"] = [key.tag for key in self.configurations]
         data["n_steps"] = self.n_steps
@@ -287,10 +305,18 @@ def pilot_config_from_protocol_document(document: object, margins: StabilityMarg
     expected_keys = {
         "schema_version", "protocol_sha256", "configuration_tags", "n_steps",
         "required_snapshot_steps", "trajectory", "stability_margins_sha256",
-        *PilotConfig.__dataclass_fields__,
+        *(name for name in PilotConfig.__dataclass_fields__ if name != "regime"),
     }
-    if set(document) != expected_keys:
-        raise ValueError("documento de protocolo inválido")
+    present = set(document)
+    missing = sorted(expected_keys - present)
+    if missing:
+        raise ValueError("documento de protocolo com campos ausentes: " + ", ".join(missing))
+    unknown = sorted(present - expected_keys - {"regime"})
+    if unknown:
+        raise ValueError("documento de protocolo com campos desconhecidos: " + ", ".join(unknown))
+    regime = document.get("regime")
+    if "regime" in document and (not isinstance(regime, str) or regime not in REGIMES):
+        raise ValueError(f"regime inválido no protocolo: {regime!r}; valores válidos: {REGIMES}")
     if not _is_int(document["schema_version"]) or document["schema_version"] != PILOT_SCHEMA_VERSION:
         raise ValueError(f"schema_version deve ser {PILOT_SCHEMA_VERSION}")
     for name in ("protocol_sha256", "pilot_id", "results_root", "trajectory", "stability_margins_sha256"):
@@ -323,6 +349,7 @@ def pilot_config_from_protocol_document(document: object, margins: StabilityMarg
         nonnegative_tolerance=_finite_float(document["nonnegative_tolerance"], "nonnegative_tolerance"),
         cash_tolerance=_finite_float(document["cash_tolerance"], "cash_tolerance"),
         tax_rates=tuple(_finite_float(rate, "tax_rates") for rate in tax_rates),
+        regime=regime,
     )
     if document != protocol_document(config, margins):
         raise ValueError("documento de protocolo incompatível")
