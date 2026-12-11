@@ -346,6 +346,30 @@ def _metadata_violation(
         violations.append(f"{name} incompatível")
 
 
+def out_of_regime_violation(
+    data: Mapping[str, np.ndarray],
+    config: Any,
+) -> str | None:
+    """Mensagem se a tag persistida não pertence às configurações esperadas.
+
+    Usa só ``config.configurations`` e ``config.regime``; não exige campos
+    novos no resultado (compatível com ``Legacy_Directory``).
+    """
+    stored_tag = _safe_scalar(data, "configuration_tag")
+    if stored_tag is None:
+        return None
+    if isinstance(stored_tag, bytes):
+        stored_tag = stored_tag.decode("utf-8", errors="replace")
+    expected_tags = {key.tag for key in config.configurations}
+    if stored_tag in expected_tags:
+        return None
+    expected_regime = getattr(config, "regime", None) or "all"
+    return (
+        f"configuração fora do regime: {stored_tag!r} não pertence às "
+        f"configurações do regime esperado {expected_regime!r}"
+    )
+
+
 def validate_scenario_output(
     view: ScenarioOutputView | Mapping[str, Any],
     config: ExperimentConfig,
@@ -381,6 +405,10 @@ def validate_scenario_output(
             violations.append(f"{name} com shape incompatível: esperado {expected_shape}, recebido {value.shape}")
         if not _is_expected_dtype(name, value):
             violations.append(f"{name} com dtype incompatível: esperado compatível com o esquema")
+
+    foreign = out_of_regime_violation(data, config)
+    if foreign is not None:
+        violations.append(foreign)
 
     if realization_id is not None:
         _metadata_violation(violations, data, "realization_id", realization_id)

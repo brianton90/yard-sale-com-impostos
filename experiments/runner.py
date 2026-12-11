@@ -1,3 +1,5 @@
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 import time
@@ -5,6 +7,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from experiments.common_cache import BoundedCommonInputCache, resolve_common_hashes
 from experiments.configuration import (
     SCHEMA_VERSION,
     ExecutionConfig,
@@ -16,6 +19,7 @@ from experiments.configuration import (
     scenario_output_path,
     validate_scenario_grid,
 )
+from experiments.experiment_memory import ExperimentMemoryPlan, plan_experiment_memory
 from experiments.manifest import ManifestManager
 from experiments.numba_kernel import (
     BatchOutputs,
@@ -30,6 +34,7 @@ from experiments.randomization import (
     generate_realization_randomness,
     pack_common_inputs,
 )
+from experiments.regime_flow import protocol_mismatch_message
 from experiments.scheduler import BoundedScenarioScheduler
 from experiments.storage import (
     DirectoryLease,
@@ -74,6 +79,7 @@ class RunSummary:
     experiment_dir: Path
     failed: int = 0
     failures: tuple[ScenarioFailure, ...] = ()
+    regime: str | None = None
 
     def __post_init__(self) -> None:
         counts = (self.completed, self.skipped, self.total, self.failed)
@@ -121,7 +127,9 @@ def _prepare_experiment(config: ExperimentConfig) -> tuple[Path, dict[str, Any],
         existing_protocol = read_json(protocol_path)
         if existing_protocol != expected_protocol:
             raise ValueError(
-                f"protocolo incompatível em {experiment_dir}; use outro experiment_id"
+                protocol_mismatch_message(
+                    experiment_dir, existing_protocol, expected_protocol, "experiment_id"
+                )
             )
     else:
         experiment_dir.mkdir(parents=True, exist_ok=True)
@@ -517,6 +525,62 @@ def _prepare_common_inputs(
     return loaded, preparation_failures, preparation_errors
 
 
+def _make_common_cache(
+    *,
+    config: ExperimentConfig,
+    experiment_dir: Path,
+    protocol_sha256: str,
+    manifest_manager: ManifestManager,
+    manifest_path: Path,
+    realization_seeds: list[np.random.SeedSequence],
+    max_unique_realizations: int,
+) -> BoundedCommonInputCache:
+    """Cache limitado que gera/valida entradas comuns sob demanda (uma por vez)."""
+
+    def load_one(realization_id: int) -> CommonInput:
+        realization_name = f"{realization_id:03d}"
+        common_path = (
+            experiment_dir / "raw" / f"realization_{realization_name}" / "common_inputs.npz"
+        )
+        if not common_path.exists():
+            randomness, tiebreak = generate_realization_randomness(
+                realization_seeds[realization_id], config.n_agents, config.n_steps
+            )
+            generated_hash = common_randomness_sha256(
+                randomness, tiebreak, common_metadata(config, realization_id)
+            )
+            _write_common(
+                common_path, randomness, tiebreak, realization_id,
+                protocol_sha256, generated_hash,
+            )
+            # Libera a cópia gerada antes da recarga com validação.
+            del randomness, tiebreak
+        randomness, tiebreak, common_hash = load_and_validate_common(
+            common_path, config, realization_id, protocol_sha256
+        )
+        manifest = manifest_manager.load()
+        realization_manifest = manifest["realizations"][realization_name]
+        recorded_hash = realization_manifest.get("common_randomness_sha256")
+        if recorded_hash not in (None, common_hash):
+            raise ValueError("hash comum incompatível com o manifesto")
+        realization_manifest["common_randomness_sha256"] = common_hash
+        atomic_write_json(manifest_path, manifest)
+        return CommonInput(randomness, tiebreak, common_hash)
+
+    def fail_realization(realization_id: int, error: str) -> list[ScenarioIdentity]:
+        return _preserve_or_fail_for_invalid_common(
+            config=config,
+            manifest_path=manifest_path,
+            manifest=manifest_manager.load(),
+            experiment_dir=experiment_dir,
+            realization_id=realization_id,
+            protocol_sha256=protocol_sha256,
+            error=error,
+        )
+
+    return BoundedCommonInputCache(load_one, fail_realization, max_unique_realizations)
+
+
 def _classify_resumption(
     *,
     config: ExperimentConfig,
@@ -525,7 +589,7 @@ def _classify_resumption(
     protocol_sha256: str,
     manifest_manager: ManifestManager,
     manifest_path: Path,
-    common_inputs: dict[int, CommonInput],
+    common_hashes: Mapping[int, str],
 ) -> tuple[list[ScenarioWorkItem], int, list[ScenarioIdentity]]:
     """Classify finals and manifest states in canonical grid order."""
     executable: list[ScenarioWorkItem] = []
@@ -539,10 +603,10 @@ def _classify_resumption(
             identity.configuration_tag
         ]
         status = entry["status"]
-        common = common_inputs.get(identity.realization_id)
+        common_hash = common_hashes.get(identity.realization_id)
         key = next(item for item in config.configurations if item.tag == identity.configuration_tag)
 
-        if common is None:
+        if common_hash is None:
             # An invalid common input blocks only unfinished dependents. A
             # previously completed, valid final remains reusable and counts as
             # skipped even though its realization cannot be dispatched again.
@@ -569,7 +633,7 @@ def _classify_resumption(
             identity=identity,
             key=key,
             output_path=scenario_output_path(experiment_dir, identity),
-            common_hash=common.common_hash,
+            common_hash=common_hash,
         )
         output_path = item.output_path
         relative_file = _relative_output_path(item, experiment_dir)
@@ -580,7 +644,7 @@ def _classify_resumption(
                     raise ValueError("caminho incompatível no estado completed")
                 if entry.get("protocol_sha256") != protocol_sha256:
                     raise ValueError("protocolo incompatível no estado completed")
-                if entry.get("common_randomness_sha256") != common.common_hash:
+                if entry.get("common_randomness_sha256") != common_hash:
                     raise ValueError("hash comum incompatível no estado completed")
                 final_validator(output_path, item)
             except Exception as error:
@@ -629,6 +693,11 @@ def _preflight(config: ExperimentConfig, execution: ExecutionConfig) -> tuple[Sc
     return grid
 
 
+def _plan_memory(config: ExperimentConfig, execution: ExecutionConfig) -> ExperimentMemoryPlan:
+    """Compara a estimativa com a memória disponível; rejeita antes de qualquer efeito em disco."""
+    return plan_experiment_memory(config, execution)
+
+
 def _ensure_terminal_manifest(
     config: ExperimentConfig,
     manifest_manager: ManifestManager,
@@ -671,10 +740,11 @@ def run_experiment(
     operating safely.
     """
     _preflight(config, execution)
+    plan = _plan_memory(config, execution)
     warm_numba_kernels()
     lease = DirectoryLease.acquire(config.experiment_dir)
     scheduler: BoundedScenarioScheduler | None = None
-    common_inputs: dict[int, CommonInput] = {}
+    cache: BoundedCommonInputCache | None = None
     try:
         experiment_dir, protocol, _ = _prepare_experiment(config)
         protocol_sha256 = str(protocol["protocol_sha256"])
@@ -690,14 +760,16 @@ def run_experiment(
         realization_seeds = list(
             np.random.SeedSequence(config.base_seed).spawn(config.n_realizations)
         )
-        common_inputs, _, _ = _prepare_common_inputs(
+        cache = _make_common_cache(
             config=config,
             experiment_dir=experiment_dir,
             protocol_sha256=protocol_sha256,
             manifest_manager=manifest_manager,
             manifest_path=manifest_path,
             realization_seeds=realization_seeds,
+            max_unique_realizations=plan.max_unique_realizations,
         )
+        common_hashes = resolve_common_hashes(cache, config.n_realizations)
         executable, skipped, _ = _classify_resumption(
             config=config,
             execution=execution,
@@ -705,22 +777,48 @@ def run_experiment(
             protocol_sha256=protocol_sha256,
             manifest_manager=manifest_manager,
             manifest_path=manifest_path,
-            common_inputs=common_inputs,
+            common_hashes=common_hashes,
         )
         completed = 0
-        scheduler = BoundedScenarioScheduler(executable, execution=execution)
+        scheduler = BoundedScenarioScheduler(
+            executable,
+            execution=execution,
+            max_unique_realizations=plan.max_unique_realizations,
+        )
+        remaining = Counter(item.identity.realization_id for item in executable)
 
         while True:
             batch = scheduler.next_batch()
             if batch is None:
                 break
+            for item in batch.items:
+                remaining[item.identity.realization_id] -= 1
+            try:
+                cache.ensure({item.identity.realization_id for item in batch.items})
+            except Exception as error:
+                for item in batch.items:
+                    try:
+                        _record_failure(manifest_manager, item, "preparation", error)
+                    finally:
+                        scheduler.record_terminal(item)
+                continue
+            runnable: list[ScenarioWorkItem] = []
+            for item in batch.items:
+                if item.identity.realization_id in cache.failed:
+                    # O cache já persistiu a falha deste dependente.
+                    scheduler.record_terminal(item)
+                else:
+                    runnable.append(item)
+            if not runnable:
+                continue
+            keep = {rid for rid, count in remaining.items() if count > 0}
             try:
                 # Reserve all slots and persist running before the numerical
                 # dispatcher starts. A preparation failure affects only this
                 # batch, and all its slots are released below.
-                manifest_manager.mark_running(batch.items)
+                manifest_manager.mark_running(tuple(runnable))
             except Exception as error:
-                for item in batch.items:
+                for item in runnable:
                     try:
                         _record_failure(manifest_manager, item, "preparation", error)
                     finally:
@@ -729,7 +827,7 @@ def run_experiment(
 
             batch_started = time.perf_counter()
             try:
-                packed = pack_common_inputs(batch.items, common_inputs)
+                packed = pack_common_inputs(tuple(runnable), cache.loaded)
                 outputs = execute_numba_batch(
                     packed,
                     execution.max_workers,
@@ -739,10 +837,10 @@ def run_experiment(
             except Exception as batch_error:
                 # A batch-level runtime error is localized by serial retries;
                 # successful independent rows still publish normally.
-                for item in batch.items:
+                for item in runnable:
                     try:
                         retry_started = time.perf_counter()
-                        retry_packed = pack_common_inputs((item,), common_inputs)
+                        retry_packed = pack_common_inputs((item,), cache.loaded)
                         retry_outputs = execute_numba_batch(
                             retry_packed,
                             1,
@@ -771,10 +869,14 @@ def run_experiment(
                         )
                     finally:
                         scheduler.record_terminal(item)
+                cache.evict_except(keep)
                 continue
 
+            # As entradas já não são necessárias após o kernel: libera toda
+            # realização sem cenários pendentes antes de finalizar.
+            cache.evict_except(keep)
             duration_seconds = time.perf_counter() - batch_started
-            for row, item in enumerate(batch.items):
+            for row, item in enumerate(runnable):
                 try:
                     # Finalization stays canonical even when a parallel
                     # dispatcher completes physical iterations out of order.
@@ -816,11 +918,13 @@ def run_experiment(
             experiment_dir=experiment_dir,
             failed=failed,
             failures=failures,
+            regime=config.regime,
         )
     finally:
         # The Numba dispatcher restores its thread mask in its own finally.
         # Here we release Python-side common-input buffers and any logical
         # slots still reserved if an unexpected coordinator exception escapes.
-        common_inputs.clear()
+        if cache is not None:
+            cache.evict_except(())
         _release_scheduler_slots(scheduler)
         lease.release()

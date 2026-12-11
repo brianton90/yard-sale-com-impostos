@@ -58,6 +58,71 @@ def _summary(tmp_path: Path, *, failed: int = 0) -> RunSummary:
     )
 
 
+@pytest.mark.parametrize("command", ["simulate", "analyze", "all"])
+@pytest.mark.parametrize("regime", ["none", "wealth", "transaction"])
+def test_regime_option_accepted_by_all_commands(cli_module, command: str, regime: str) -> None:
+    assert cli_module.build_parser().parse_args([command, "--regime", regime]).regime == regime
+    assert cli_module.build_parser().parse_args([command]).regime is None
+
+
+@pytest.mark.parametrize("command", ["simulate", "analyze", "all"])
+def test_invalid_regime_exits_2_listing_valid_values(
+    cli_module, tmp_path: Path, command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = _simulation_args(tmp_path, "bad-regime")
+    arguments[0] = command
+    with pytest.raises(SystemExit) as error:
+        cli_module.main([*arguments, "--regime", "bogus"])
+    assert error.value.code == 2
+    err = capsys.readouterr().err
+    assert "bogus" in err
+    for regime in ("none", "wealth", "transaction"):
+        assert regime in err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_simulate_with_regime_summary_names_regime(
+    cli_module, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli_module.main([*_simulation_args(tmp_path, "named"), "--regime", "none"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "regime=none" in out
+    assert "total=2" in out and "failed=0" in out
+    assert (tmp_path / "named" / "regimes" / "none" / "protocol.json").is_file()
+
+
+def test_simulate_summary_without_regime_says_all(
+    cli_module, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("experiments.runner.run_experiment", lambda *a, **k: _summary(tmp_path))
+    assert cli_module.main(_simulation_args(tmp_path, "all-regimes")) == 0
+    assert "regime=all" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("regime", ["none", "wealth", "transaction"])
+def test_analyze_with_regime_without_results_fails_and_creates_nothing(
+    cli_module, tmp_path: Path, regime: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli_module.main(
+        ["analyze", "--results-root", str(tmp_path), "--experiment-id", "empty", "--regime", regime]
+    )
+    captured = capsys.readouterr()
+    assert code != 0
+    assert regime in captured.err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_protocol_stability_status_is_not_assessed_only_for_regime_configurations() -> None:
+    from experiments.configuration import ExperimentConfig
+
+    document = ExperimentConfig(regime="wealth").to_dict()
+    status = document["stability_status_by_configuration"]
+    assert status
+    assert all(tag.startswith("wealth") for tag in status)
+    assert set(status.values()) == {"not_assessed"}
+
+
 def test_parser_exposes_max_workers_with_default_for_simulate_and_all(cli_module) -> None:
     parser = cli_module.build_parser()
 

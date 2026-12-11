@@ -8,7 +8,11 @@ from experiments.configuration import ConfigurationKey
 from experiments.pilot_configuration import PilotConfig
 from experiments.randomization import SimulationRandomness, common_randomness_sha256
 from experiments.storage import load_npz
-from experiments.validation import ScenarioOutputView, ValidationReport
+from experiments.validation import (
+    ScenarioOutputView,
+    ValidationReport,
+    out_of_regime_violation,
+)
 from simulation.metrics import compute_gini, compute_max_share
 
 
@@ -145,6 +149,9 @@ def _check_pilot_output(
     """Fail-fast pilot result checks; raises ValueError on the first violation."""
     if set(data) != RESULT_FIELDS:
         raise ValueError(f"esquema de resultado incompatível em {location}")
+    foreign = out_of_regime_violation(data, config)
+    if foreign is not None:
+        raise ValueError(f"{foreign} em {location}")
     expected_scalars = {
         "realization_id": realization_id,
         "configuration_tag": key.tag,

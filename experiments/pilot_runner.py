@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from experiments.common_cache import BoundedCommonInputCache, resolve_common_hashes
 from experiments.configuration import (
     ExecutionConfig,
     ExperimentConfig,
@@ -45,6 +46,7 @@ from experiments.randomization import (
     generate_realization_randomness,
     pack_common_inputs,
 )
+from experiments.regime_flow import protocol_mismatch_message
 from experiments.scheduler import BoundedScenarioScheduler
 from experiments.storage import (
     DirectoryLease,
@@ -92,6 +94,7 @@ class PilotRunSummary:
     memory_estimate_bytes: int | None = None
     memory_budget_bytes: int = 0
     memory_available_bytes: int | None = None
+    regime: str | None = None
 
     def __post_init__(self) -> None:
         counts = (
@@ -153,10 +156,15 @@ def _prepare_pilot(
     expected_margins = stability_margins_document(margins)
 
     if protocol_path.exists():
+        persisted_protocol = read_json(protocol_path)
         try:
-            validate_pilot_protocol_document(read_json(protocol_path), config, margins)
+            validate_pilot_protocol_document(persisted_protocol, config, margins)
         except ValueError as error:
-            raise ValueError(f"protocolo incompatível em {pilot_dir}; use outro pilot_id") from error
+            raise ValueError(
+                protocol_mismatch_message(
+                    pilot_dir, persisted_protocol, expected_protocol, "pilot_id"
+                )
+            ) from error
     else:
         pilot_dir.mkdir(parents=True, exist_ok=True)
         atomic_write_json(protocol_path, expected_protocol)
@@ -218,6 +226,7 @@ def _manifest_config(config: PilotConfig) -> ExperimentConfig:
         analysis_end=config.n_steps,
         mobility_delta=1,
         tax_rates=config.tax_rates,
+        regime=config.regime,
     )
 
 
@@ -445,16 +454,8 @@ def _preserve_or_fail_pilot_for_invalid_common(
     return failures
 
 
-class PilotCommonInputCache:
-    """Bounded cache of validated common inputs, loaded one realization at a time.
-
-    ``ensure`` first evicts every realization that is neither needed by the next
-    batch nor in flight, then loads/generates the missing ones sequentially, so
-    residents never exceed ``max_unique_realizations`` (the generation path holds
-    at most one extra transient copy, released before the validating reload).
-    A realization that fails is remembered, never retried, and only its
-    incomplete dependents are failed with stage ``preparation``.
-    """
+class PilotCommonInputCache(BoundedCommonInputCache):
+    """Cache limitado de entradas comuns do piloto (ver ``BoundedCommonInputCache``)."""
 
     def __init__(
         self,
@@ -464,60 +465,15 @@ class PilotCommonInputCache:
         manifest_manager: ManifestManager,
         max_unique_realizations: int,
     ) -> None:
-        if (
-            isinstance(max_unique_realizations, bool)
-            or not isinstance(max_unique_realizations, int)
-            or max_unique_realizations < 1
-        ):
-            raise ValueError("max_unique_realizations deve ser inteiro >= 1")
+        super().__init__(
+            self._load_one, self._fail_realization, max_unique_realizations
+        )
         self._config = config
         self._protocol_sha256 = protocol_sha256
         self._margins_sha256 = margins_sha256
         self._manager = manager = manifest_manager
         self._manifest_path = manager.manifest_path
-        self._max_unique = max_unique_realizations
-        self._loaded: dict[int, CommonInput] = {}
-        self._failed: dict[int, str] = {}
         self._seeds: list[np.random.SeedSequence] | None = None
-
-    @property
-    def loaded(self) -> Mapping[int, CommonInput]:
-        """Resident inputs, usable directly as ``pack_common_inputs`` ``loaded``."""
-        return self._loaded
-
-    @property
-    def failed(self) -> Mapping[int, str]:
-        return self._failed
-
-    def evict_except(self, keep: Iterable[int]) -> None:
-        keep_set = set(keep)
-        for realization_id in [rid for rid in self._loaded if rid not in keep_set]:
-            del self._loaded[realization_id]
-
-    def ensure(
-        self,
-        next_batch_realizations: Iterable[int],
-        in_flight_realizations: Iterable[int] = (),
-    ) -> list[ScenarioIdentity]:
-        """Make the next batch's common inputs resident; return new failures."""
-        needed = sorted(set(next_batch_realizations))
-        protected = set(in_flight_realizations) | set(needed)
-        self.evict_except(protected)
-        failures: list[ScenarioIdentity] = []
-        for realization_id in needed:
-            if realization_id in self._loaded or realization_id in self._failed:
-                continue
-            if len(self._loaded) >= self._max_unique:
-                raise RuntimeError(
-                    "limite de realizações distintas excedido no cache de entradas comuns"
-                )
-            try:
-                self._loaded[realization_id] = self._load_one(realization_id)
-            except Exception as error:
-                diagnostic = str(error) or "falha ao preparar entrada comum"
-                self._failed[realization_id] = diagnostic
-                failures.extend(self._fail_realization(realization_id, diagnostic))
-        return failures
 
     def _realization_seed(self, realization_id: int) -> np.random.SeedSequence:
         if self._seeds is None:
@@ -741,24 +697,8 @@ def _collect_pilot_failures(
 def _resolve_common_hashes(
     config: PilotConfig, cache: PilotCommonInputCache
 ) -> dict[int, str]:
-    """Common hash of every realization, holding at most one input in memory.
-
-    The scheduler's work items carry ``common_hash`` and resumption needs it,
-    so hashes must be known before dispatch. Each realization is validated (or
-    generated, when its ``common_inputs.npz`` is missing) through the bounded
-    cache, its hash is read and the input is evicted before the next one is
-    touched. Realizations whose input is invalid are absent from the result;
-    the cache has already failed their incomplete dependents. The per-batch
-    ``cache.ensure`` later reloads (and re-validates) only what a batch needs.
-    """
-    hashes: dict[int, str] = {}
-    for realization_id in range(config.n_realizations):
-        cache.ensure([realization_id])
-        resident = cache.loaded.get(realization_id)
-        if resident is not None:
-            hashes[realization_id] = resident.common_hash
-        cache.evict_except(())
-    return hashes
+    """Alias de ``resolve_common_hashes`` para o piloto."""
+    return resolve_common_hashes(cache, config.n_realizations)
 
 
 def run_pilot(
@@ -927,6 +867,7 @@ def run_pilot(
             pilot_dir=pilot_dir,
             simulation_seconds=simulation_seconds,
             failed=failed,
+            regime=config.regime,
             slots=execution.max_workers,
             threads_numba=compilation.threads_numba,
             failures=failures,

@@ -1,9 +1,17 @@
 import argparse
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
+from config import REGIMES
 from experiments.configuration import ExecutionConfig, ExperimentConfig, validate_experiment_id
+from experiments.regime_flow import (
+    exit_code_for_failed,
+    format_run_summary,
+    regime_flow_directory,
+    timing_fields,
+)
 
 
 def _add_location_arguments(parser: argparse.ArgumentParser) -> None:
@@ -12,6 +20,12 @@ def _add_location_arguments(parser: argparse.ArgumentParser) -> None:
         "--results-root",
         default="Results/experiments",
         help="diretório que contém os experiment_id",
+    )
+    parser.add_argument(
+        "--regime",
+        choices=REGIMES,
+        default=None,
+        help="executa/analisa somente este regime, em regimes/<regime>/ (padrão: todos)",
     )
 
 
@@ -61,6 +75,7 @@ def _config_from_args(args: argparse.Namespace) -> ExperimentConfig:
         "mobility_delta": args.mobility_delta,
         "snapshot_interval": args.snapshot_interval,
         "base_seed": args.base_seed,
+        "regime": args.regime,
     }
     return ExperimentConfig(**values)
 
@@ -86,10 +101,43 @@ def _validate_analysis_inputs(experiment_dir: Path) -> None:
     _load_complete_experiment(experiment_dir)
 
 
+def _record_timing(experiment_dir: Path, regime: str | None, **seconds: float) -> None:
+    """Grava/atualiza ``timing.json`` do fluxo por regime, preservando chaves anteriores."""
+    from experiments.storage import atomic_write_json, read_json
+
+    path = experiment_dir / "timing.json"
+    prior = read_json(path) if path.exists() else {}
+    document = dict(prior) if isinstance(prior, dict) else {}
+    document.update(timing_fields(regime, **seconds))
+    experiment_dir.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(path, document)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     experiment_id = validate_experiment_id(args.experiment_id)
-    experiment_dir = Path(args.results_root) / experiment_id
+    experiment_dir = regime_flow_directory(Path(args.results_root) / experiment_id, args.regime)
+
+    if args.command == "analyze" and args.regime is not None:
+        # Somente leitura: sem resultados simulados do regime, nada é criado.
+        if not (
+            (experiment_dir / "protocol.json").is_file()
+            and (experiment_dir / "manifest.json").is_file()
+        ):
+            print(
+                f"análise: não há resultados simulados para o regime {args.regime} "
+                f"e o experimento {experiment_id} em {experiment_dir}",
+                file=sys.stderr,
+            )
+            return 1
+        try:
+            _validate_analysis_inputs(experiment_dir)
+        except Exception as error:
+            print(
+                f"análise: resultados do regime {args.regime} ausentes ou inválidos: {error}",
+                file=sys.stderr,
+            )
+            return 1
 
     if args.command in ("simulate", "all"):
         # Construct this before run_experiment so invalid operational input is
@@ -98,16 +146,28 @@ def main(argv: list[str] | None = None) -> int:
 
         from experiments.runner import run_experiment
 
+        simulation_started = time.perf_counter()
         summary = run_experiment(_config_from_args(args), execution=execution)
+        simulation_seconds = time.perf_counter() - simulation_started
         print(
-            f"simulação: total={summary.total}, completed={summary.completed}, "
-            f"skipped={summary.skipped}, failed={summary.failed}, "
-            f"diretório={summary.experiment_dir}, slots={execution.max_workers}, "
-            f"threads_numba={_numba_thread_capacity()}"
+            "simulação: "
+            + format_run_summary(
+                args.regime,
+                summary.total,
+                summary.completed,
+                summary.skipped,
+                summary.failed,
+                summary.experiment_dir,
+            )
+            + f", slots={execution.max_workers}, threads_numba={_numba_thread_capacity()}"
         )
+        if args.regime is not None:
+            _record_timing(
+                Path(summary.experiment_dir), args.regime, simulation_seconds=simulation_seconds
+            )
 
         if args.command == "simulate":
-            return 1 if summary.failed else 0
+            return exit_code_for_failed(summary.failed)
 
         if summary.failed:
             print(
@@ -128,7 +188,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("analyze", "all"):
         from analysis.reporting import generate_report
 
+        analysis_started = time.perf_counter()
         report = generate_report(experiment_dir)
+        if args.regime is not None:
+            _record_timing(
+                experiment_dir, args.regime,
+                analysis_seconds=time.perf_counter() - analysis_started,
+            )
         print(
             f"análise: tables={len(report.tables)}, figures={len(report.figures)}, "
             f"diretório={report.experiment_dir}"

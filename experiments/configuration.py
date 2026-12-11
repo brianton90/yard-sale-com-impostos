@@ -7,6 +7,7 @@ from typing import Any, Iterable
 import numpy as np
 
 from config import REGIMES, TAX_GRID, SimulationConfig
+from experiments.regime_flow import regime_flow_directory
 from experiments.storage import json_sha256
 
 
@@ -48,9 +49,24 @@ _SERIALIZATION_MARGIN_FRACTION = 0.10
 _MIN_SERIALIZATION_MARGIN_BYTES = 1 << 20
 
 
+def common_input_bytes(config: "ExperimentConfig") -> int:
+    """Bytes de uma entrada comum residente (aversion, pairs, first_agent_wins, tiebreak)."""
+    float_bytes = np.dtype(np.float64).itemsize
+    integer_bytes = np.dtype(np.int64).itemsize
+    bool_bytes = np.dtype(np.bool_).itemsize
+    trades_per_step = config.n_agents // 2
+    return (
+        config.n_agents * float_bytes  # aversion
+        + config.n_steps * trades_per_step * 2 * integer_bytes  # pairs
+        + config.n_steps * trades_per_step * bool_bytes  # first_agent_wins
+        + config.n_agents * integer_bytes  # mobility_tiebreak
+    )
+
+
 def estimate_batch_memory(
     config: "ExperimentConfig",
     execution: ExecutionConfig,
+    unique_realizations: int | None = None,
 ) -> MemoryEstimate:
     """Estimate the peak bytes required by a full bounded scenario batch.
 
@@ -66,10 +82,15 @@ def estimate_batch_memory(
         raise TypeError("execution deve ser uma ExecutionConfig")
 
     batch_size = min(execution.max_workers, config.n_realizations * len(config.configurations))
-    unique_realizations = min(batch_size, config.n_realizations)
+    worst_case_unique = min(batch_size, config.n_realizations)
+    if unique_realizations is None:
+        unique_realizations = worst_case_unique
+    else:
+        if isinstance(unique_realizations, bool) or unique_realizations < 1:
+            raise ValueError("unique_realizations deve ser >= 1")
+        unique_realizations = min(unique_realizations, worst_case_unique)
     n_agents = config.n_agents
     n_steps = config.n_steps
-    trades_per_step = n_agents // 2
     history_steps = len(
         set(range(0, config.n_steps + 1, config.snapshot_interval))
         | set(config.required_snapshot_steps)
@@ -78,15 +99,8 @@ def estimate_batch_memory(
 
     float_bytes = np.dtype(np.float64).itemsize
     integer_bytes = np.dtype(np.int64).itemsize
-    bool_bytes = np.dtype(np.bool_).itemsize
     status_bytes = np.dtype(np.int16).itemsize
 
-    common_input_bytes = (
-        n_agents * float_bytes  # aversion
-        + n_steps * trades_per_step * 2 * integer_bytes  # pairs
-        + n_steps * trades_per_step * bool_bytes  # first_agent_wins
-        + n_agents * integer_bytes  # mobility_tiebreak
-    )
     packed_batch_metadata_bytes = (
         unique_realizations * integer_bytes  # common_realization_ids
         + batch_size * integer_bytes  # scenario_common_index
@@ -94,7 +108,7 @@ def estimate_batch_memory(
         + batch_size * float_bytes  # tax_rates
         + history_steps * integer_bytes  # snapshot_steps
     )
-    input_bytes = unique_realizations * common_input_bytes + packed_batch_metadata_bytes
+    input_bytes = unique_realizations * common_input_bytes(config) + packed_batch_metadata_bytes
 
     per_scenario_output_bytes = (
         history_steps * n_agents * float_bytes
@@ -271,6 +285,29 @@ def build_configurations(tax_rates: tuple[float, ...] = TAX_GRID) -> tuple[Confi
     )
 
 
+def filter_configurations_by_regime(
+    configurations: Iterable[ConfigurationKey],
+    regime: str | None,
+) -> tuple[ConfigurationKey, ...]:
+    """Subsequência com ``.regime == regime``, preservando a ordem canônica.
+
+    ``regime=None`` devolve a sequência completa.
+    """
+    keys = tuple(configurations)
+    if regime is None:
+        return keys
+    return tuple(key for key in keys if key.regime == regime)
+
+
+_PROTOCOL_ENVELOPE_KEYS = frozenset({"schema_version", "protocol_sha256"})
+_DERIVED_KEYS = frozenset({
+    "configuration_tags",
+    "stability_status_by_configuration",
+    "required_snapshot_steps",
+    "temporal_parameters_provisional",
+})
+
+
 @dataclass(frozen=True)
 class ExperimentConfig:
     experiment_id: str = "main"
@@ -290,9 +327,16 @@ class ExperimentConfig:
     cash_tolerance: float = 1e-12
     stability_status: str = "not_assessed"
     interpretation: str = "finite_time"
+    regime: str | None = None
 
     def __post_init__(self) -> None:
         validate_experiment_id(self.experiment_id)
+        if self.regime is not None and (
+            not isinstance(self.regime, str) or self.regime not in REGIMES
+        ):
+            raise ValueError(
+                f"regime deve ser um de {REGIMES} ou None, recebido: {self.regime!r}"
+            )
         if self.n_realizations < 2:
             raise ValueError("n_realizations deve ser >= 2")
         if self.n_agents < 2 or self.n_agents % 5 != 0:
@@ -318,11 +362,13 @@ class ExperimentConfig:
 
     @property
     def configurations(self) -> tuple[ConfigurationKey, ...]:
-        return build_configurations(self.tax_rates)
+        return filter_configurations_by_regime(
+            build_configurations(self.tax_rates), self.regime
+        )
 
     @property
     def experiment_dir(self) -> Path:
-        return Path(self.results_root) / self.experiment_id
+        return regime_flow_directory(Path(self.results_root) / self.experiment_id, self.regime)
 
     @property
     def required_snapshot_steps(self) -> tuple[int, ...]:
@@ -347,6 +393,8 @@ class ExperimentConfig:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
+        if self.regime is None:
+            del data["regime"]
         data["tax_rates"] = list(self.tax_rates)
         data["configuration_tags"] = [key.tag for key in self.configurations]
         data["stability_status_by_configuration"] = {
@@ -358,13 +406,24 @@ class ExperimentConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ExperimentConfig":
-        fields = {
-            name: data[name]
-            for name in cls.__dataclass_fields__
-            if name in data
-        }
-        if "tax_rates" in fields:
-            fields["tax_rates"] = tuple(float(value) for value in fields["tax_rates"])
+        if not isinstance(data, dict):
+            raise ValueError("documento de protocolo deve ser um objeto")
+        field_names = set(cls.__dataclass_fields__)
+        required = (field_names - {"regime"}) | _DERIVED_KEYS
+        allowed = field_names | _DERIVED_KEYS | _PROTOCOL_ENVELOPE_KEYS
+        missing = sorted(required - set(data))
+        if missing:
+            raise ValueError("protocolo com campos ausentes: " + ", ".join(missing))
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise ValueError("protocolo com campos desconhecidos: " + ", ".join(unknown))
+        present_envelope = _PROTOCOL_ENVELOPE_KEYS & set(data)
+        if present_envelope and present_envelope != _PROTOCOL_ENVELOPE_KEYS:
+            absent = sorted(_PROTOCOL_ENVELOPE_KEYS - present_envelope)
+            raise ValueError("protocolo com campos ausentes: " + ", ".join(absent))
+        fields = {name: data[name] for name in field_names if name in data}
+        fields["tax_rates"] = tuple(float(value) for value in fields["tax_rates"])
+        fields.setdefault("regime", None)
         return cls(**fields)
 
 
