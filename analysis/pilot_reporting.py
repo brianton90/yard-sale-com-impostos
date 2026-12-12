@@ -30,7 +30,11 @@ from experiments.pilot_configuration import (
 from experiments.regime_flow import timing_fields
 from experiments.pilot_validation import load_and_validate_common, validate_result_file
 from experiments.storage import atomic_write_json, atomic_write_text, read_json
-from visualization.pilot_plots import plot_final_windows_comparison, plot_series_to_2t
+from visualization.pilot_plots import (
+    plot_final_windows_comparison,
+    plot_series_to_2t,
+    plot_stabilization_process,
+)
 
 
 TABLE_NAMES = (
@@ -39,7 +43,7 @@ TABLE_NAMES = (
     "stability_comparisons.csv",
     "stability_status.csv",
 )
-FIGURE_NAMES = ("series_to_2t.png", "final_windows_comparison.png")
+FIGURE_NAMES = ("series_to_2t.png", "final_windows_comparison.png", "stabilization_process.png")
 _ANALYSIS_FIELDS = ("series_steps", *STABILITY_METRICS, "duration_seconds")
 
 
@@ -262,6 +266,13 @@ def generate_pilot_report(
     window_limits = tuple(window.end for window in final_tail_windows(config.n_steps, margins))
     plot_series_to_2t(series_rows, figures_dir / FIGURE_NAMES[0], config.t_horizon, window_limits)
     plot_final_windows_comparison(summary_rows, figures_dir / FIGURE_NAMES[1])
+    last_window = final_tail_windows(config.n_steps, margins)[-1]
+    plot_stabilization_process(
+        series_rows, figures_dir / FIGURE_NAMES[2], config.t_horizon,
+        last_window.end - last_window.start + 1,
+        {metric: (margins.absolute_margin_for(metric), margins.relative_margin_for(metric)) for metric in STABILITY_METRICS},
+        {str(row["configuration_tag"]): str(row["joint_status"]) for row in status_rows},
+    )
 
     report_path = pilot_dir / "report.md"
     status_lines = "\n".join(

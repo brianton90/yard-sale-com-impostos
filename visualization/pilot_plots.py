@@ -38,31 +38,69 @@ def _finish(fig: plt.Figure, output_path: Path) -> Path:
     return output_path
 
 
+_REGIME_ORDER = ("none", "wealth", "transaction")
+_LINE_STYLES = ("-", "--", "-.", ":")
+_MAX_TAGS_WITH_BAND = 4
+
+
 def plot_series_to_2t(
     rows: list[dict[str, Any]],
     output_path: Path,
     t_horizon: int,
     window_limits: tuple[int, ...],
 ) -> Path:
-    fig, axes = plt.subplots(3, 1, figsize=(12, 11), sharex=True)
-    for axis, metric in zip(axes, STABILITY_METRICS):
-        selected = [row for row in rows if row["metric"] == metric]
-        tags = list(dict.fromkeys(str(row["configuration_tag"]) for row in selected))
-        for tag in tags:
-            values = [row for row in selected if row["configuration_tag"] == tag]
-            steps = np.asarray([int(row["step"]) for row in values])
-            mean = np.asarray([float(row["mean"]) for row in values])
-            standard_error = np.asarray([float(row["standard_error"]) for row in values])
-            axis.plot(steps, mean, linewidth=1.0, label=tag)
-            axis.fill_between(steps, mean - standard_error, mean + standard_error, alpha=0.12)
-        axis.axvline(t_horizon, color="black", linestyle="--", linewidth=1.0, label="T" if metric == "gini" else None)
-        for limit in window_limits:
-            axis.axvline(limit, color="gray", linestyle=":", linewidth=0.8)
-        axis.set_ylabel(_LABELS[metric])
-        axis.grid(True, linestyle="--", alpha=0.35)
-    axes[0].legend(fontsize=7, ncol=3)
-    axes[-1].set_xlabel("Passo de Monte Carlo")
-    fig.suptitle("Séries médias ± EP até 2T; T e limites de janela")
+    all_tags = list(dict.fromkeys(str(row["configuration_tag"]) for row in rows))
+    colors = _regime_colors(all_tags)
+    present = {tag.split("_")[0] for tag in all_tags}
+    regimes = [regime for regime in _REGIME_ORDER if regime in present]
+    regimes += sorted(present - set(_REGIME_ORDER))
+    n_columns = max(len(regimes), 1)
+    fig, axes = plt.subplots(
+        3, n_columns, figsize=(5.5 * n_columns + 1.5, 10), sharex=True, sharey="row", squeeze=False,
+    )
+    series: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for metric in STABILITY_METRICS:
+        for tag in all_tags:
+            values = [row for row in rows if row["metric"] == metric and row["configuration_tag"] == tag]
+            series[(metric, tag)] = (
+                np.asarray([int(row["step"]) for row in values]),
+                np.asarray([float(row["mean"]) for row in values]),
+                np.asarray([float(row["standard_error"]) for row in values]),
+            )
+    for column, regime in enumerate(regimes):
+        tags = [tag for tag in all_tags if tag.split("_")[0] == regime]
+        draw_band = len(tags) <= _MAX_TAGS_WITH_BAND
+        reference_tags = [tag for tag in all_tags if tag.split("_")[0] == "none"] if regime != "none" else []
+        for row_index, metric in enumerate(STABILITY_METRICS):
+            axis = axes[row_index, column]
+            for tag in reference_tags:
+                steps, mean, _ = series[(metric, tag)]
+                axis.plot(steps, mean, color="gray", linestyle="--", linewidth=0.8, alpha=0.6, zorder=1,
+                          label="none (referência)" if row_index == 0 else None)
+            for position, tag in enumerate(tags):
+                steps, mean, standard_error = series[(metric, tag)]
+                axis.plot(steps, mean, color=colors[tag], linestyle=_LINE_STYLES[position % len(_LINE_STYLES)],
+                          linewidth=1.4, zorder=3, label=tag if row_index == 0 else None)
+                if draw_band:
+                    axis.fill_between(steps, mean - standard_error, mean + standard_error,
+                                      color=colors[tag], alpha=0.08, linewidth=0, zorder=2)
+            for limit in window_limits:
+                axis.axvline(limit, color="gray", linestyle=":", linewidth=0.7, alpha=0.8, zorder=0,
+                             label="limites de janela" if row_index == 0 and limit == window_limits[0] else None)
+            axis.axvline(t_horizon, color="black", linestyle="--", linewidth=1.0, zorder=1)
+            axis.set_xscale("symlog", linthresh=1.0, linscale=0.5)
+            axis.set_xlim(left=0)
+            axis.grid(True, linestyle="--", alpha=0.35)
+            if column == 0:
+                axis.set_ylabel(_LABELS[metric])
+            if row_index == 0:
+                axis.text(t_horizon, 1.01, "T", transform=axis.get_xaxis_transform(),
+                          ha="center", va="bottom", fontsize=9, fontweight="bold")
+                handles, labels = axis.get_legend_handles_labels()
+                axis.legend(handles, labels, title=regime, fontsize=8, title_fontsize=9, ncol=2,
+                            loc="lower center", bbox_to_anchor=(0.5, 1.08), frameon=False)
+        axes[-1, column].set_xlabel("Passo de Monte Carlo (escala log)")
+    fig.suptitle("Séries médias até 2T (escala log em x); T e limites de janela")
     return _finish(fig, output_path)
 
 
@@ -83,4 +121,77 @@ def plot_final_windows_comparison(rows: list[dict[str, Any]], output_path: Path)
         axis.grid(True, linestyle="--", alpha=0.35)
     axes[0].legend(fontsize=7, ncol=3)
     fig.suptitle("Médias temporais das janelas finais ± EP")
+    return _finish(fig, output_path)
+
+
+def _trailing_mean(steps: np.ndarray, values: np.ndarray, width: int) -> np.ndarray:
+    cumulative = np.concatenate(([0.0], np.cumsum(values)))
+    first = np.searchsorted(steps, steps - width, side="right")
+    count = np.arange(1, len(values) + 1) - first
+    return (cumulative[1:] - cumulative[first]) / count
+
+
+def _regime_colors(tags: list[str]) -> dict[str, Any]:
+    groups: dict[str, list[str]] = {}
+    for tag in tags:
+        groups.setdefault(tag.split("_")[0], []).append(tag)
+    palettes = {"none": "Greys", "wealth": "Blues", "transaction": "Oranges"}
+    colors: dict[str, Any] = {}
+    for regime, members in groups.items():
+        cmap = plt.get_cmap(palettes.get(regime, "Greens"))
+        for position, tag in enumerate(members):
+            colors[tag] = cmap(0.95 if len(members) == 1 else 0.4 + 0.55 * position / (len(members) - 1))
+    return colors
+
+
+def plot_stabilization_process(
+    rows: list[dict[str, Any]],
+    output_path: Path,
+    t_horizon: int,
+    window_width: int,
+    margins: dict[str, tuple[float, float]],
+    statuses: dict[str, str],
+) -> Path:
+    """Distância da média móvel de cada cenário ao valor da janela final de 2T, em unidades da margem.
+
+    ``margins[metric]`` = (margem absoluta, margem relativa); a curva cruza a linha 1
+    quando a média móvel entra na margem de estabilidade. ``statuses`` mapeia
+    configuração -> status conjunto, exibido na legenda.
+    """
+    fig, axes = plt.subplots(3, 1, figsize=(14, 11), sharex=True)
+    floor_value = 1e-2
+    all_tags = list(dict.fromkeys(str(row["configuration_tag"]) for row in rows))
+    colors = _regime_colors(all_tags)
+    for axis, metric in zip(axes, STABILITY_METRICS):
+        selected = [row for row in rows if row["metric"] == metric]
+        absolute, relative = margins[metric]
+        for tag in all_tags:
+            values = sorted((row for row in selected if row["configuration_tag"] == tag), key=lambda row: int(row["step"]))
+            if not values:
+                continue
+            steps = np.asarray([int(row["step"]) for row in values])
+            mean = np.asarray([float(row["mean"]) for row in values])
+            smooth = _trailing_mean(steps, mean, window_width)
+            reference = float(smooth[-1])
+            width_offset = window_width - 1
+            margin = max(absolute, relative * abs(reference))
+            distance = np.maximum(np.abs(smooth - reference) / margin, floor_value)
+            full = steps >= steps[0] + width_offset
+            axis.plot(
+                steps[full], distance[full], linewidth=1.4, color=colors[tag],
+                label=f"{tag} [{statuses.get(tag, 'not_assessed')}]",
+            )
+        axis.axhline(1.0, color="red", linestyle="-", linewidth=1.0, label="margem de estabilidade" if metric == "gini" else None)
+        axis.axvline(t_horizon, color="black", linestyle="--", linewidth=1.0, label="T" if metric == "gini" else None)
+        axis.set_yscale("log")
+        axis.set_ylim(bottom=floor_value * 0.8)
+        axis.set_ylabel(f"{_LABELS[metric]}\n|média móvel − valor final| / margem")
+        axis.grid(True, which="both", linestyle="--", alpha=0.3)
+    axes[0].legend(fontsize=7, loc="upper left", bbox_to_anchor=(1.01, 1.0), title="cenário [status conjunto]", title_fontsize=8)
+    axes[-1].set_xlabel("Passo de Monte Carlo")
+    fig.suptitle(
+        f"Processo de estabilização: distância ao valor da janela final de 2T (média móvel de {window_width} passos, só janelas completas); "
+        "abaixo de 1 = dentro da margem"
+    )
+    fig.tight_layout(rect=(0, 0, 0.82, 1))
     return _finish(fig, output_path)

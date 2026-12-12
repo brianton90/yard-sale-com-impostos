@@ -143,6 +143,7 @@ def _expected_legacy_files(kind: str) -> set[str]:
         fixed = {
             "protocol.json", "manifest.json", "stability_margins.json", "report.md", "timing.json",
             "figures/final_windows_comparison.png", "figures/series_to_2t.png",
+            "figures/stabilization_process.png",
             "tables/window_realization_means.csv", "tables/window_summary.csv",
             "tables/stability_comparisons.csv", "tables/stability_status.csv",
         }
