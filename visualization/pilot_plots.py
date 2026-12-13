@@ -467,8 +467,24 @@ def plot_cross_regime_stabilization_diagnostic(
 
 _PUBLICATION_REGIMES = ("none", "transaction", "wealth")
 _PUBLICATION_TAX_RATES = (0.05, 0.10, 0.20, 0.30)
-_PUBLICATION_LINE_STYLES = {0.05: "-", 0.10: "--", 0.20: "-.", 0.30: ":"}
-_PUBLICATION_COLORS = {"none": "#000000", "transaction": "#b45309", "wealth": "#0072b2"}
+_PUBLICATION_LINEWIDTH = 1.2
+_WEALTH_DISPLAY_MAX_STEP = 250
+_WEALTH_X_TICKS = tuple(range(0, _WEALTH_DISPLAY_MAX_STEP + 1, 25))
+_PUBLICATION_COLORS = {
+    "none": {0.0: "#000000"},
+    "transaction": {
+        0.05: "#f28e2b",
+        0.10: "#e66b00",
+        0.20: "#b84700",
+        0.30: "#7f2704",
+    },
+    "wealth": {
+        0.05: "#6baed6",
+        0.10: "#3182bd",
+        0.20: "#08519c",
+        0.30: "#08306b",
+    },
+}
 _PUBLICATION_TITLES = {
     "none": "Sem imposto",
     "transaction": "Imposto sobre transações",
@@ -533,13 +549,14 @@ def _publication_tags(rows: list[dict[str, Any]]) -> dict[str, dict[float, str]]
 def _publication_y_limits(
     regimes: tuple[str, ...],
     series_by_key: dict[tuple[str, str], tuple[np.ndarray, np.ndarray, np.ndarray]],
+    metrics: tuple[str, ...] = _PUBLICATION_ROW_ORDER,
 ) -> dict[str, tuple[float, float]]:
     """Retorna limites sem cortar bandas, exceto pelos limites fixos solicitados."""
     if regimes == ("wealth",):
-        return dict(_WEALTH_Y_LIMITS)
+        return {metric: _WEALTH_Y_LIMITS[metric] for metric in metrics}
     limits: dict[str, tuple[float, float]] = {}
     tick_steps = {"gini": 0.1, "max_share": 0.02, "volume": 0.02}
-    for metric in _PUBLICATION_ROW_ORDER:
+    for metric in metrics:
         values = [
             np.concatenate((mean - standard_error, mean + standard_error))
             for (tag, current_metric), (_, mean, standard_error) in series_by_key.items()
@@ -561,7 +578,7 @@ def _publication_out_of_bounds(
     conflicts: list[tuple[str, float, float]] = []
     if regimes != ("wealth",):
         return conflicts
-    for metric in _PUBLICATION_ROW_ORDER:
+    for metric in limits:
         values = [
             np.concatenate((mean - standard_error, mean + standard_error))
             for (tag, current_metric), (_, mean, standard_error) in series_by_key.items()
@@ -581,6 +598,7 @@ def _plot_publication_panel(
     t_horizon: int,
     n_steps: int,
     regimes: tuple[str, ...],
+    metrics: tuple[str, ...] = _PUBLICATION_ROW_ORDER,
 ) -> tuple[Path, Path]:
     tags_by_regime = _publication_tags(rows)
     all_steps = np.asarray([int(row["step"]) for row in rows])
@@ -594,12 +612,12 @@ def _plot_publication_panel(
     series_by_key = {
         (tag, metric): _publication_series(rows, tag, metric)
         for regime in regimes for tag in tags_by_regime[regime].values()
-        for metric in _PUBLICATION_ROW_ORDER
+        for metric in metrics
     }
     for steps, _, _ in series_by_key.values():
         if t_horizon not in steps or n_steps not in steps:
             raise ValueError("as séries precisam registrar T e 2T")
-    y_limits = _publication_y_limits(regimes, series_by_key)
+    y_limits = _publication_y_limits(regimes, series_by_key, metrics)
     conflicts = _publication_out_of_bounds(regimes, y_limits, series_by_key)
     if conflicts:
         import warnings
@@ -610,76 +628,139 @@ def _plot_publication_panel(
             stacklevel=2,
         )
 
+    wealth_only = regimes == ("wealth",)
+    overlay_none_transaction = regimes == ("none", "transaction")
+    regime_groups = (regimes,) if overlay_none_transaction else tuple((regime,) for regime in regimes)
+    display_x_limits = (
+        (0, _WEALTH_DISPLAY_MAX_STEP)
+        if wealth_only else (recorded_x_min, recorded_x_max)
+    )
     figure_width = 16.0 / 2.54
+    figure_height = (8.0 if len(metrics) == 1 else 15.0) / 2.54
     fig, axes = plt.subplots(
-        len(_PUBLICATION_ROW_ORDER), len(regimes),
-        figsize=(figure_width, 15.0 / 2.54),
+        len(metrics), len(regime_groups),
+        figsize=(figure_width, figure_height),
         sharex=True,
         sharey="row",
         squeeze=False,
     )
-    for column, regime in enumerate(regimes):
-        for row_index, metric in enumerate(_PUBLICATION_ROW_ORDER):
+    for column, panel_regimes in enumerate(regime_groups):
+        for row_index, metric in enumerate(metrics):
             axis = axes[row_index, column]
-            rates = (0.0,) if regime == "none" else _PUBLICATION_TAX_RATES
-            for rate in rates:
-                tag = tags_by_regime[regime][rate]
-                steps, mean, standard_error = series_by_key[(tag, metric)]
-                linestyle = "-" if regime == "none" else _PUBLICATION_LINE_STYLES[rate]
-                axis.fill_between(
-                    steps,
-                    mean - standard_error,
-                    mean + standard_error,
-                    color=_PUBLICATION_COLORS[regime],
-                    alpha=0.10,
-                    linewidth=0,
-                    edgecolor="none",
-                    zorder=1,
-                )
-                axis.plot(
-                    steps,
-                    mean,
-                    color=_PUBLICATION_COLORS[regime],
-                    linestyle=linestyle,
-                    linewidth=1.15,
-                    zorder=4,
-                )
-            axis.axvline(t_horizon, color="#808080", linestyle="--", linewidth=0.65, zorder=1)
-            axis.axvline(n_steps, color="#808080", linestyle=":", linewidth=0.65, zorder=1)
-            axis.set_xlim(recorded_x_min, recorded_x_max)
+            for regime in panel_regimes:
+                rates = (0.0,) if regime == "none" else _PUBLICATION_TAX_RATES
+                for rate in rates:
+                    tag = tags_by_regime[regime][rate]
+                    steps, mean, standard_error = series_by_key[(tag, metric)]
+                    if wealth_only:
+                        display_stop = int(np.searchsorted(steps, _WEALTH_DISPLAY_MAX_STEP, side="right"))
+                        steps = steps[:display_stop]
+                        mean = mean[:display_stop]
+                        standard_error = standard_error[:display_stop]
+                    curve_color = _PUBLICATION_COLORS[regime][rate]
+                    axis.fill_between(
+                        steps,
+                        mean - standard_error,
+                        mean + standard_error,
+                        color=curve_color,
+                        alpha=0.10,
+                        linewidth=0,
+                        edgecolor="none",
+                        zorder=1,
+                    )
+                    axis.plot(
+                        steps,
+                        mean,
+                        color=curve_color,
+                        linestyle="-",
+                        linewidth=_PUBLICATION_LINEWIDTH,
+                        marker=None,
+                        solid_capstyle="butt",
+                        zorder=4,
+                    )
+            if not wealth_only:
+                axis.axvline(t_horizon, color="#808080", linestyle="--", linewidth=0.65, zorder=1)
+                axis.axvline(n_steps, color="#808080", linestyle=":", linewidth=0.65, zorder=1)
+            axis.set_xlim(*display_x_limits)
             axis.set_ylim(*y_limits[metric])
             axis.grid(axis="y", linestyle="--", linewidth=0.45, alpha=0.35)
             axis.tick_params(labelsize=8, width=0.6, length=3)
             if column == 0:
                 axis.set_ylabel(_PUBLICATION_ROW_LABELS[metric], fontsize=8.5)
             if row_index == 0:
-                axis.set_title(_PUBLICATION_TITLES[regime], fontsize=9, pad=5)
+                title = (
+                    "Sem imposto e imposto sobre transações"
+                    if overlay_none_transaction else _PUBLICATION_TITLES[panel_regimes[0]]
+                )
+                axis.set_title(title, fontsize=9, pad=5)
             if metric == "max_share":
                 axis.yaxis.set_major_formatter(PercentFormatter(xmax=1))
     for axis in axes[-1, :]:
-        axis.set_xticks((t_horizon, n_steps))
-        axis.set_xticklabels(("T", "2T"), fontsize=8)
-    fig.supxlabel("Tempo t (passos de Monte Carlo)", fontsize=8.5, y=0.085)
+        if wealth_only:
+            axis.set_xticks(_WEALTH_X_TICKS)
+        else:
+            axis.set_xticks((t_horizon, n_steps))
+            axis.set_xticklabels(("T", "2T"), fontsize=8)
+    fig.supxlabel(
+        "Tempo t (passos de Monte Carlo)",
+        fontsize=8.5,
+        y=0.16 if len(metrics) == 1 else 0.085,
+    )
+    if overlay_none_transaction:
+        legend_specs = (
+            ("none", 0.0, "Sem imposto"),
+            *(("transaction", rate, f"Transações {rate:.0%}") for rate in _PUBLICATION_TAX_RATES),
+        )
+        legend_title = "Regime / alíquota"
+        legend_columns = 5
+        legend_fontsize = 7.2
+        legend_handlelength = 1.8
+        legend_columnspacing = 0.75
+    else:
+        taxed_regimes = tuple(regime for regime in regimes if regime != "none")
+        legend_specs = tuple(
+            (
+                regime,
+                rate,
+                f"{_PUBLICATION_TITLES[regime]}: {rate:.0%}"
+                if len(taxed_regimes) > 1 else f"{rate:.0%}",
+            )
+            for regime in taxed_regimes
+            for rate in _PUBLICATION_TAX_RATES
+        )
+        legend_title = "Alíquota"
+        legend_columns = 4
+        legend_fontsize = 8.0
+        legend_handlelength = 2.5
+        legend_columnspacing = 1.1
     legend_handles = [
         Line2D(
-            [0], [0], color="#4d4d4d", linestyle=_PUBLICATION_LINE_STYLES[rate],
-            linewidth=1.4, label=f"{rate:.0%}",
+            [], [],
+            color=_PUBLICATION_COLORS[regime][rate],
+            linestyle="-",
+            linewidth=_PUBLICATION_LINEWIDTH,
+            marker=None,
+            solid_capstyle="butt",
+            label=label,
         )
-        for rate in _PUBLICATION_TAX_RATES
+        for regime, rate, label in legend_specs
     ]
     fig.legend(
         handles=legend_handles,
-        title="Alíquota",
-        ncol=4,
+        title=legend_title,
+        ncol=legend_columns,
         loc="lower center",
         bbox_to_anchor=(0.5, 0.005),
         frameon=False,
-        fontsize=8,
+        fontsize=legend_fontsize,
         title_fontsize=8.5,
-        handlelength=2.5,
-        columnspacing=1.1,
+        handlelength=legend_handlelength,
+        columnspacing=legend_columnspacing,
     )
-    fig.subplots_adjust(left=0.125, right=0.99, bottom=0.19, top=0.91, hspace=0.16, wspace=0.10)
+    if len(metrics) == 1:
+        fig.subplots_adjust(left=0.16, right=0.99, bottom=0.31, top=0.87, wspace=0.10)
+    else:
+        fig.subplots_adjust(left=0.125, right=0.99, bottom=0.19, top=0.91, hspace=0.16, wspace=0.10)
     return _finish_many(fig, (Path(png_output_path), Path(pdf_output_path)), png_dpi=300)
 
 
@@ -696,28 +777,55 @@ def plot_publication_series_to_2t(
     )
 
 
+def plot_publication_series_to_2t_combined(
+    rows: list[dict[str, Any]],
+    output_dir: Path,
+    t_horizon: int,
+    n_steps: int,
+) -> tuple[Path, ...]:
+    """Gera as figuras combinadas por política com os três indicadores."""
+    output_dir = Path(output_dir)
+    outputs: list[Path] = []
+    figure_groups = (
+        ("wealth", ("wealth",)),
+        ("none_transaction", ("none", "transaction")),
+    )
+    for group_name, regimes in figure_groups:
+        stem = f"series_to_2t_{group_name}"
+        outputs.extend(_plot_publication_panel(
+            rows,
+            output_dir / f"{stem}.png",
+            output_dir / f"{stem}.pdf",
+            t_horizon,
+            n_steps,
+            regimes,
+        ))
+    return tuple(outputs)
+
+
 def plot_publication_series_to_2t_split(
     rows: list[dict[str, Any]],
     output_dir: Path,
     t_horizon: int,
     n_steps: int,
-) -> tuple[Path, Path, Path, Path]:
-    """Gera as duas figuras de publicação solicitadas, sem alterar os dados de entrada."""
+) -> tuple[Path, ...]:
+    """Gera uma figura por indicador e divisão de políticas solicitada."""
     output_dir = Path(output_dir)
-    none_transaction = _plot_publication_panel(
-        rows,
-        output_dir / "series_to_2t_none_transaction.png",
-        output_dir / "series_to_2t_none_transaction.pdf",
-        t_horizon,
-        n_steps,
-        ("none", "transaction"),
+    outputs: list[Path] = []
+    figure_groups = (
+        ("wealth", ("wealth",)),
+        ("none_transaction", ("none", "transaction")),
     )
-    wealth = _plot_publication_panel(
-        rows,
-        output_dir / "series_to_2t_wealth.png",
-        output_dir / "series_to_2t_wealth.pdf",
-        t_horizon,
-        n_steps,
-        ("wealth",),
-    )
-    return (*none_transaction, *wealth)
+    for group_name, regimes in figure_groups:
+        for metric in _PUBLICATION_ROW_ORDER:
+            stem = f"series_to_2t_{group_name}_{metric}"
+            outputs.extend(_plot_publication_panel(
+                rows,
+                output_dir / f"{stem}.png",
+                output_dir / f"{stem}.pdf",
+                t_horizon,
+                n_steps,
+                regimes,
+                (metric,),
+            ))
+    return tuple(outputs)

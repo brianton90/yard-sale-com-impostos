@@ -15,7 +15,10 @@ from experiments.pilot_configuration import (
     stability_margins_from_document,
 )
 from experiments.storage import atomic_write_text, read_json
-from visualization.pilot_plots import plot_publication_series_to_2t_split
+from visualization.pilot_plots import (
+    plot_publication_series_to_2t_combined,
+    plot_publication_series_to_2t_split,
+)
 
 
 _REGIMES = ("none", "transaction", "wealth")
@@ -109,7 +112,7 @@ def _readme(
         else "A faixa média ± EP do volume patrimonial cabe nos limites fixos [0.08, 0.15]."
     )
     return f"""# Regeneração das figuras temporais do piloto principal
-Esta pasta contém as duas figuras comparativas usadas na seção 4.1. Para regenerar **somente estas figuras** (PNG e PDF), sem executar simulação, rode na raiz do projeto:
+Esta pasta contém seis figuras separadas por indicador e duas versões combinadas. Para regenerar **somente estas oito figuras** nos formatos PNG e PDF, sem executar simulação, rode uma vez na raiz do projeto:
 ```bash
 .venv/bin/python -m analysis.generate_series_to_2t_publication
 ```
@@ -120,23 +123,37 @@ e os arrays `series_steps`, `gini`, `max_share` e `volume` de
 A rodada confirmada tem `R = {n_realizations}`, `T = {t_horizon}` e `2T = {n_steps}`. O trecho até T é o prefixo das mesmas realizações continuadas até 2T, e somente os passos efetivamente registrados são desenhados.
 
 ## Arquivos
-- `series_to_2t_none_transaction.png` e `.pdf`: Sem imposto e Imposto sobre transações.
-- `series_to_2t_wealth.png` e `.pdf`: somente Imposto sobre a riqueza.
+As figuras separadas por indicador são:
 
-As curvas são médias entre as {n_realizations} realizações e as faixas são média ± 1 erro-padrão por passo, reconstruídas dos arrays individuais persistidos. A agregação não converte `max_share`: ele permanece em fração e só a formatação percentual multiplica visualmente por 100. `volume` já é `V(t)/W₀` no array persistido, sem conversão adicional; seus valores iniciais próximos de 0.15 e a queda rápida são esperados para o volume bruto por passo no início da trajetória. A legenda horizontal neutra usa os traços 5% contínuo, 10% tracejado, 20% traço-ponto e 30% pontilhado. A figura patrimonial usa exatamente Gini [0, 0.6], participação máxima [0, 0.002] com dados em fração e `PercentFormatter(xmax=1)`, e volume [0.08, 0.15].
+### Imposto sobre a riqueza
+- `series_to_2t_wealth_gini.png` e `.pdf`.
+- `series_to_2t_wealth_max_share.png` e `.pdf`.
+- `series_to_2t_wealth_volume.png` e `.pdf`.
+
+### Sem imposto e imposto sobre transações
+- `series_to_2t_none_transaction_gini.png` e `.pdf`.
+- `series_to_2t_none_transaction_max_share.png` e `.pdf`.
+- `series_to_2t_none_transaction_volume.png` e `.pdf`.
+
+As versões combinadas com os três indicadores, `series_to_2t_wealth.png`/`.pdf` e `series_to_2t_none_transaction.png`/`.pdf`, são regeneradas com a mesma codificação visual.
+
+As curvas são médias não suavizadas entre as {n_realizations} realizações em cada passo persistido exibido. As faixas são média ± 1 erro-padrão por passo, na mesma cor da curva e com baixa opacidade, reconstruídas dos arrays individuais persistidos. A agregação não converte `max_share`: ele permanece em fração e só a formatação percentual multiplica visualmente por 100. `volume` já é `V(t)/W₀` no array persistido, sem conversão adicional. Todas as alíquotas usam linhas contínuas, sem marcadores: 5%, 10%, 20% e 30% são distinguidas por quatro tons azuis no imposto sobre a riqueza e por quatro tons laranja no imposto sobre transações. As amostras da legenda usam exatamente as cores das curvas correspondentes. Nas figuras sem imposto + imposto sobre transações, a referência sem imposto aparece em preto no mesmo eixo das quatro curvas tributadas e integra explicitamente a legenda horizontal “Regime / alíquota”. Essas figuras continuam exibindo todos os passos persistidos até 2T = {n_steps}, com as referências T e 2T. As figuras `series_to_2t_wealth*` exibem somente os dados persistidos com `t ≤ 250`, em eixo de 0 a 250 e ticks a cada 25 passos; elas não exibem a linha de T fora dessa janela. Em ambos os grupos, as curvas conectam todos os passos persistidos da janela exibida, sem máscaras, suavização ou reamostragem. Os metadados permanecem `T = {t_horizon}` e `2T = {n_steps}`. Cada figura patrimonial usa exatamente Gini [0, 0.6], participação máxima [0, 0.002] com dados em fração e `PercentFormatter(xmax=1)`, ou volume [0.08, 0.15].
 
 ## Verificação do limite patrimonial
 {clipping_note}
-Os arquivos brutos e os artefatos de cada regime são preservados; somente os quatro arquivos de publicação e este README são atualizados.
+Os arquivos brutos e os artefatos de cada regime são preservados. O comando atualiza os 16 arquivos de figura acima e este README.
 """
 
 
-def generate_publication_figures(pilot_root: Path, output_dir: Path) -> tuple[Path, Path, Path, Path]:
-    """Gera os dois pares PNG/PDF a partir do piloto persistido."""
+def generate_publication_figures(pilot_root: Path, output_dir: Path) -> tuple[Path, ...]:
+    """Gera os oito pares PNG/PDF a partir do piloto persistido."""
     pilot_root = Path(pilot_root)
     output_dir = Path(output_dir)
     rows, t_horizon, n_steps, n_realizations = _load_rows(pilot_root)
-    paths = plot_publication_series_to_2t_split(rows, output_dir, t_horizon, n_steps)
+    paths = (
+        *plot_publication_series_to_2t_combined(rows, output_dir, t_horizon, n_steps),
+        *plot_publication_series_to_2t_split(rows, output_dir, t_horizon, n_steps),
+    )
     atomic_write_text(
         output_dir / "README-series_to_2t.md",
         _readme(
