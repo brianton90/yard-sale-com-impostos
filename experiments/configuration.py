@@ -314,13 +314,13 @@ class ExperimentConfig:
     results_root: str = "Results/experiments"
     n_realizations: int = 10
     n_agents: int = 10000
-    n_steps: int = 300
+    n_steps: int = 2000
     initial_wealth: float = 1.0
     snapshot_interval: int = 10
     base_seed: int = 2025
-    transient_start: int = 150
-    analysis_end: int = 300
-    mobility_delta: int = 50
+    transient_start: int = 1000
+    analysis_end: int = 2000
+    mobility_delta: int = 500
     tax_rates: tuple[float, ...] = TAX_GRID
     conservation_tolerance: float = 1e-12
     nonnegative_tolerance: float = 1e-12
