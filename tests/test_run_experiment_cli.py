@@ -1,10 +1,19 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
-from experiments.configuration import ExecutionConfig, ScenarioIdentity
+from experiments.configuration import (
+    ExecutionConfig,
+    ExperimentConfig,
+    ScenarioIdentity,
+    protocol_document,
+)
+from experiments.randomization import SimulationRandomness, common_randomness_sha256
 from experiments.runner import RunSummary, ScenarioFailure
+from experiments.validation import common_metadata
 
 
 @pytest.fixture
@@ -56,6 +65,117 @@ def _summary(tmp_path: Path, *, failed: int = 0) -> RunSummary:
         failed=failed,
         failures=failures,
     )
+
+
+def _write_covered_metrics_fixture(results_root: Path) -> Path:
+    config = ExperimentConfig(
+        experiment_id="covered",
+        results_root=str(results_root),
+        n_realizations=2,
+        n_agents=10,
+        n_steps=2000,
+        snapshot_interval=2000,
+        transient_start=1751,
+        analysis_end=2000,
+        mobility_delta=1,
+    )
+    protocol = protocol_document(config)
+    experiment_dir = results_root / "covered"
+    experiment_dir.mkdir(parents=True)
+    (experiment_dir / "protocol.json").write_text(
+        json.dumps(protocol), encoding="utf-8"
+    )
+    steps = np.arange(1, 2001, dtype=np.int64)
+    history_steps = np.array([0, 1751, 1752, 2000], dtype=np.int64)
+    pairs = np.tile(
+        np.array([[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]], dtype=np.int64),
+        (2000, 1, 1),
+    )
+    first_agent_wins = np.zeros((2000, 5), dtype=np.bool_)
+    aversion = np.full(10, 0.5, dtype=np.float64)
+    tiebreak = np.arange(10, dtype=np.int64)
+    randomness = SimulationRandomness(aversion, pairs, first_agent_wins)
+    raw_entries: dict[str, dict[str, dict[str, object]]] = {}
+    for realization_id in range(2):
+        realization_name = f"{realization_id:03d}"
+        raw_dir = experiment_dir / "raw" / f"realization_{realization_name}"
+        raw_dir.mkdir(parents=True)
+        common_hash = common_randomness_sha256(
+            randomness,
+            tiebreak,
+            common_metadata(config, realization_id),
+        )
+        np.savez_compressed(
+            raw_dir / "common_inputs.npz",
+            aversion=aversion,
+            pairs=pairs,
+            first_agent_wins=first_agent_wins,
+            mobility_tiebreak=tiebreak,
+            realization_id=np.array(realization_id, dtype=np.int64),
+            protocol_sha256=np.array(protocol["protocol_sha256"]),
+            common_randomness_sha256=np.array(common_hash),
+        )
+        configurations: dict[str, dict[str, object]] = {}
+        for key in config.configurations:
+            if key.regime == "none":
+                volume = np.full(2000, 0.2, dtype=np.float64)
+                revenue = np.zeros(2000, dtype=np.float64)
+            elif key.regime == "wealth":
+                volume = np.full(2000, 0.2, dtype=np.float64)
+                revenue = np.full(2000, key.tax_rate, dtype=np.float64)
+            else:
+                volume = np.full(2000, 0.2, dtype=np.float64)
+                revenue = np.full(2000, key.tax_rate * 0.2, dtype=np.float64)
+            final_wealth = np.ones(10, dtype=np.float64)
+            history_wealth = np.ones((4, 10), dtype=np.float64)
+            np.savez_compressed(
+                raw_dir / f"{key.tag}.npz",
+                series_steps=steps,
+                gini=np.zeros(2000, dtype=np.float64),
+                max_share=np.full(2000, 0.1, dtype=np.float64),
+                volume=volume,
+                revenue=revenue,
+                history_steps=history_steps,
+                history_wealth=history_wealth,
+                final_wealth=final_wealth,
+                final_cash=np.array(0.0, dtype=np.float64),
+                final_total_wealth=np.array(10.0, dtype=np.float64),
+                final_mean_wealth=np.array(1.0, dtype=np.float64),
+                final_median_wealth=np.array(1.0, dtype=np.float64),
+                final_min_wealth=np.array(1.0, dtype=np.float64),
+                final_max_wealth=np.array(1.0, dtype=np.float64),
+                final_gini=np.array(0.0, dtype=np.float64),
+                final_max_share=np.array(0.1, dtype=np.float64),
+                max_conservation_error=np.array(0.0, dtype=np.float64),
+                min_wealth_observed=np.array(1.0, dtype=np.float64),
+                max_cash=np.array(0.0, dtype=np.float64),
+                duration_seconds=np.array(0.0, dtype=np.float64),
+                realization_id=np.array(realization_id, dtype=np.int64),
+                configuration_tag=np.array(key.tag),
+                regime=np.array(key.regime),
+                tax_rate=np.array(key.tax_rate, dtype=np.float64),
+                protocol_sha256=np.array(protocol["protocol_sha256"]),
+                common_randomness_sha256=np.array(common_hash),
+            )
+            configurations[key.tag] = {
+                "status": "completed",
+                "file": f"raw/realization_{realization_name}/{key.tag}.npz",
+                "protocol_sha256": protocol["protocol_sha256"],
+                "common_randomness_sha256": common_hash,
+            }
+        raw_entries[realization_name] = {
+            "common_randomness_sha256": common_hash,
+            "configurations": configurations,
+        }
+    manifest = {
+        "schema_version": protocol["schema_version"],
+        "protocol_sha256": protocol["protocol_sha256"],
+        "realizations": raw_entries,
+    }
+    (experiment_dir / "manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+    return experiment_dir
 
 
 @pytest.mark.parametrize("command", ["simulate", "analyze", "all"])
@@ -290,6 +410,99 @@ def test_all_blocks_analysis_when_simulation_has_failed_scenarios(
 
     assert code == 1
     assert events == []
+
+
+def test_metrics_vs_tau_defaults_to_requested_window(cli_module) -> None:
+    args = cli_module.build_parser().parse_args(["metrics-vs-tau"])
+    assert args.window_start == 1751
+    assert args.window_end == 2000
+
+
+def test_metrics_vs_tau_publishes_only_two_figures_for_covered_fixture(
+    cli_module,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    experiment_dir = _write_covered_metrics_fixture(tmp_path)
+    before = {
+        path.relative_to(experiment_dir): path.read_bytes()
+        for path in experiment_dir.rglob("*")
+        if path.is_file()
+    }
+
+    code = cli_module.main(
+        [
+            "metrics-vs-tau",
+            "--results-root",
+            str(tmp_path),
+            "--experiment-id",
+            "covered",
+            "--window-start",
+            "1751",
+            "--window-end",
+            "2000",
+        ]
+    )
+
+    assert code == 0
+    assert "R=2" in capsys.readouterr().out
+    after = {
+        path.relative_to(experiment_dir): path.read_bytes()
+        for path in experiment_dir.rglob("*")
+        if path.is_file()
+    }
+    assert set(after) - set(before) == {
+        Path("figures/metrics_vs_tau.pdf"),
+        Path("figures/metrics_vs_tau.png"),
+    }
+    assert {path: after[path] for path in before} == before
+    assert (experiment_dir / "figures/metrics_vs_tau.pdf").read_bytes().startswith(b"%PDF")
+    assert (experiment_dir / "figures/metrics_vs_tau.pdf").stat().st_size > 0
+    assert (experiment_dir / "figures/metrics_vs_tau.png").stat().st_size > 0
+
+
+def test_metrics_vs_tau_refuses_missing_window_without_plotting(
+    cli_module,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from analysis.metrics_vs_tau import WindowCoverageError
+
+    error = WindowCoverageError(
+        1751,
+        2000,
+        {"none": (1, 300)},
+        {"none": tuple(range(1751, 2001))},
+    )
+    monkeypatch.setattr(
+        "analysis.metrics_vs_tau.aggregate_metrics_vs_tau",
+        lambda *args, **kwargs: (_ for _ in ()).throw(error),
+    )
+    plotted = False
+
+    def unexpected_plot(*args: object, **kwargs: object) -> object:
+        nonlocal plotted
+        plotted = True
+        raise AssertionError("a figura não deve ser iniciada")
+
+    monkeypatch.setattr(
+        "visualization.experiment_plots.plot_metrics_vs_tau_publication",
+        unexpected_plot,
+    )
+    code = cli_module.main(
+        [
+            "metrics-vs-tau",
+            "--results-root",
+            str(tmp_path),
+            "--experiment-id",
+            "missing-window",
+        ]
+    )
+    assert code == 1
+    assert plotted is False
+    assert "lacuna de dados" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("reason", ["grade incompleta", "hash incompatível"])

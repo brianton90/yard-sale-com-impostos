@@ -139,13 +139,25 @@ make experiment EXPERIMENT_ID=principal
 
 # Retoma resultados válidos e executa somente o que falta.
 python -m experiments.run_experiment simulate --experiment-id principal
-
 # Recria tabelas e figuras exclusivamente dos dados brutos em disco.
 python -m experiments.run_experiment analyze --experiment-id principal
 
+# Recalcula a figura central diretamente das séries brutas, sem simular.
+# A CLI publica somente se todos os nove cenários cobrirem a janela inclusiva.
+MPLBACKEND=Agg .venv/bin/python -m experiments.run_experiment metrics-vs-tau \
+  --experiment-id principal-r50-d500 \
+  --results-root Results/experiments \
+  --window-start 1751 --window-end 2000
 # Smoke rápido com 18 execuções pequenas.
 make experiment-smoke RESULTS_ROOT=/tmp/yard-sale-experiments
 ```
+
+Esse comando lê os NPZ validados, refaz a média temporal por realização e depois a
+média entre realizações com `EP = s/√R`. Ele escreve apenas `metrics_vs_tau.pdf` e
+`metrics_vs_tau.png` em `figures/`, usando a janela solicitada. Se os limites da
+janela não existirem em algum cenário, a CLI informa a cobertura efetiva dos nove
+cenários e recusa a publicação, sem substituir uma figura anterior. A figura deve
+ser interpretada como comparação em tempo finito, não como estimativa estacionária.
 
 O subcomando `all` executa `simulate` e depois `analyze`. A persistência de NPZ e JSON é atômica. Uma segunda chamada pula somente saídas completas cujos IDs e hashes conferem, sem apagar os resultados existentes. Ao mudar qualquer parâmetro do protocolo, use um novo `EXPERIMENT_ID`; um protocolo incompatível no mesmo ID é recusado.
 
