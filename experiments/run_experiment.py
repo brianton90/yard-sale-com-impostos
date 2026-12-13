@@ -57,6 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_simulation_arguments(simulate)
     analyze = subparsers.add_parser("analyze", help="recria tabelas e figuras somente do disco")
     _add_location_arguments(analyze)
+    metrics_vs_tau = subparsers.add_parser(
+        "metrics-vs-tau",
+        help="gera a figura central a partir de uma janela inclusiva já persistida",
+    )
+    _add_location_arguments(metrics_vs_tau)
+    metrics_vs_tau.add_argument("--window-start", type=int, default=1751)
+    metrics_vs_tau.add_argument("--window-end", type=int, default=2000)
     all_parser = subparsers.add_parser("all", help="simula/retoma e depois analisa")
     _add_simulation_arguments(all_parser)
     return parser
@@ -117,6 +124,40 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     experiment_id = validate_experiment_id(args.experiment_id)
     experiment_dir = regime_flow_directory(Path(args.results_root) / experiment_id, args.regime)
+
+    if args.command == "metrics-vs-tau":
+        from analysis.metrics_vs_tau import WindowCoverageError, aggregate_metrics_vs_tau
+        from visualization.experiment_plots import plot_metrics_vs_tau_publication
+
+        try:
+            summary = aggregate_metrics_vs_tau(
+                experiment_dir,
+                window_start=args.window_start,
+                window_end=args.window_end,
+            )
+        except WindowCoverageError as error:
+            print(f"metrics_vs_tau: lacuna de dados: {error}", file=sys.stderr)
+            return 1
+        except FileNotFoundError as error:
+            print(f"metrics_vs_tau: lacuna de dados: artefato ausente: {error.filename}", file=sys.stderr)
+            return 1
+        except Exception as error:
+            print(f"metrics_vs_tau: entrada inválida: {error}", file=sys.stderr)
+            return 1
+        pdf_path, png_path = plot_metrics_vs_tau_publication(
+            summary.rows,
+            experiment_dir / "figures",
+            summary.window_start,
+            summary.window_end,
+            summary.n_realizations,
+            summary.interpretation,
+        )
+        print(
+            f"metrics_vs_tau: R={summary.n_realizations}, "
+            f"janela=[{summary.window_start}, {summary.window_end}], "
+            f"PDF={pdf_path}, PNG={png_path}"
+        )
+        return 0
 
     if args.command == "analyze" and args.regime is not None:
         # Somente leitura: sem resultados simulados do regime, nada é criado.

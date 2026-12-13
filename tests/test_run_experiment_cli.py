@@ -292,6 +292,56 @@ def test_all_blocks_analysis_when_simulation_has_failed_scenarios(
     assert events == []
 
 
+def test_metrics_vs_tau_defaults_to_requested_window(cli_module) -> None:
+    args = cli_module.build_parser().parse_args(["metrics-vs-tau"])
+    assert args.window_start == 1751
+    assert args.window_end == 2000
+
+
+def test_metrics_vs_tau_refuses_missing_window_without_plotting(
+    cli_module,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from analysis.metrics_vs_tau import WindowCoverageError
+
+    error = WindowCoverageError(
+        1751,
+        2000,
+        {"none": (1, 300)},
+        {"none": tuple(range(1751, 2001))},
+    )
+    monkeypatch.setattr(
+        "analysis.metrics_vs_tau.aggregate_metrics_vs_tau",
+        lambda *args, **kwargs: (_ for _ in ()).throw(error),
+    )
+    plotted = False
+
+    def unexpected_plot(*args: object, **kwargs: object) -> object:
+        nonlocal plotted
+        plotted = True
+        raise AssertionError("a figura não deve ser iniciada")
+
+    monkeypatch.setattr(
+        "visualization.experiment_plots.plot_metrics_vs_tau_publication",
+        unexpected_plot,
+    )
+    code = cli_module.main(
+        [
+            "metrics-vs-tau",
+            "--results-root",
+            str(tmp_path),
+            "--experiment-id",
+            "missing-window",
+        ]
+    )
+    assert code == 1
+    assert plotted is False
+    assert "lacuna de dados" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("reason", ["grade incompleta", "hash incompatível"])
 def test_all_blocks_analysis_when_disk_validation_fails(
     cli_module,
