@@ -125,7 +125,7 @@ O fluxo experimental separado de `main.py` executa a grade canônica de nove con
 - `wealth` com `τ ∈ {0.05, 0.10, 0.20, 0.30}`;
 - `transaction` com as mesmas quatro alíquotas.
 
-Por padrão, o protocolo usa `R=10`, `N=10000`, 300 passos, janela inclusiva `[150, 300]`, mobilidade com `Δt=50`, snapshots regulares a cada 10 passos e semente-base 2025. O protocolo principal mantém `stability_status=not_assessed` e interpreta seus resultados como **tempo finito**. O piloto de estabilização é um diagnóstico separado: seus resultados não alteram automaticamente esses parâmetros nem transformam as saídas em estimativas estacionárias.
+Por padrão, o protocolo usa `R=10`, `N=10000`, 2000 passos, janela inclusiva `[1000, 2000]`, mobilidade com `Δt=500`, snapshots regulares a cada 10 passos e semente-base 2025. O protocolo principal mantém `stability_status=not_assessed` e interpreta seus resultados como **tempo finito**. O piloto de estabilização é um diagnóstico separado: seus resultados não alteram automaticamente esses parâmetros nem transformam as saídas em estimativas estacionárias.
 
 Cada realização recebe streams independentes derivados com `SeedSequence.spawn`. Dentro de uma realização, as nove configurações compartilham exatamente os mesmos parâmetros `β`, a condição inicial igualitária, os pares e os vencedores. Uma chave de desempate própria, fixa por agente e gerada em stream separado, é usada apenas na mobilidade por quintis. Os hashes do protocolo e das entradas comuns permitem auditar o pareamento.
 

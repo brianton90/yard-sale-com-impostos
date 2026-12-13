@@ -20,7 +20,7 @@ def test_canonical_grid_and_tags() -> None:
 def test_protocol_defaults_and_validation() -> None:
     protocol = ExperimentConfig()
     assert protocol.n_realizations == 10
-    assert protocol.required_snapshot_steps == (0, 150, 200, 300)
+    assert protocol.required_snapshot_steps == (0, 1000, 1500, 2000)
     document = protocol.to_dict()
     assert document["temporal_parameters_provisional"] is True
     assert document["interpretation"] == "finite_time"
@@ -32,7 +32,7 @@ def test_protocol_defaults_and_validation() -> None:
     with pytest.raises(ValueError):
         ExperimentConfig(tax_rates=(0.05,))
     with pytest.raises(ValueError):
-        ExperimentConfig(transient_start=280, mobility_delta=50)
+        ExperimentConfig(transient_start=1800, mobility_delta=500)
 
 
 def test_experiment_id_cannot_escape_results_root(tmp_path) -> None:
