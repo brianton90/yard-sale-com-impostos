@@ -391,7 +391,11 @@ def generate_report(experiment_dir: Path) -> ReportSummary:
         f"R={config.n_realizations}, janela [{config.transient_start}, {config.analysis_end}], "
         "tempo finito (not_assessed)"
     )
-    plot_mean_series(series_rows, figures_dir / "series_mean_se.png", f"Séries médias ± EP — {title_suffix}")
+    plot_mean_series(
+        series_rows,
+        figures_dir / "series_mean_se.png",
+        "Evolução temporal dos indicadores por regime tributário",
+    )
     plot_metrics_vs_tau(summary_rows, figures_dir / "metrics_vs_tau.png", f"Métricas por alíquota — {title_suffix}")
     plot_lorenz(
         lorenz_rows,
@@ -454,7 +458,11 @@ def _write_regime_outputs(
         f"regime {config.regime}, R={config.n_realizations}, "
         f"janela [{config.transient_start}, {config.analysis_end}], tempo finito (not_assessed)"
     )
-    plot_mean_series(series_rows, figures_dir / "series_mean_se.png", f"Séries médias ± EP — {title_suffix}")
+    plot_mean_series(
+        series_rows,
+        figures_dir / "series_mean_se.png",
+        "Evolução temporal dos indicadores por regime tributário",
+    )
     figures.append(figures_dir / "series_mean_se.png")
     if config.regime != "none":
         plot_metrics_vs_tau(summary_rows, figures_dir / "metrics_vs_tau.png", f"Métricas por alíquota — {title_suffix}")

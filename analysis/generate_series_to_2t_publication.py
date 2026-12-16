@@ -18,6 +18,8 @@ from experiments.storage import atomic_write_text, read_json
 from visualization.pilot_plots import (
     plot_publication_series_to_2t_combined,
     plot_publication_series_to_2t_split,
+    plot_section_4_1_split_temporal_evolution,
+    plot_section_4_1_temporal_evolution,
 )
 
 
@@ -26,26 +28,40 @@ _REQUIRED_ARRAYS = ("series_steps", *STABILITY_METRICS)
 
 
 def _load_rows(pilot_root: Path) -> tuple[list[dict[str, Any]], int, int, int]:
-    """Lê as séries brutas necessárias e calcula média e EP por realização/passos."""
-    configurations: list[tuple[str, Any]] = []
-    datasets_by_regime: list[tuple[str, Any, dict[str, list[dict[str, np.ndarray]]]]] = []
-    for regime in _REGIMES:
-        regime_root = pilot_root / "regimes" / regime
-        protocol = read_json(regime_root / "protocol.json")
-        margins = stability_margins_from_document(read_json(regime_root / "stability_margins.json"))
+    """Lê séries do piloto conjunto ou dos três fluxos separados, sem simular."""
+    combined_protocol = pilot_root / "protocol.json"
+    if combined_protocol.is_file():
+        sources: tuple[tuple[str | None, Path], ...] = ((None, pilot_root),)
+    else:
+        sources = tuple((regime, pilot_root / "regimes" / regime) for regime in _REGIMES)
+
+    configurations: list[tuple[str | None, Any]] = []
+    datasets_by_source: list[
+        tuple[str | None, Any, dict[str, list[dict[str, np.ndarray]]]]
+    ] = []
+    for expected_regime, source_root in sources:
+        protocol = read_json(source_root / "protocol.json")
+        margins = stability_margins_from_document(
+            read_json(source_root / "stability_margins.json")
+        )
         config = pilot_config_from_protocol_document(protocol, margins)
-        if config.regime != regime:
-            raise ValueError(f"metadado de regime incompatível em {regime_root}")
-        datasets: dict[str, list[dict[str, np.ndarray]]] = {key.tag: [] for key in config.configurations}
+        if config.regime != expected_regime:
+            raise ValueError(f"metadado de regime incompatível em {source_root}")
+        datasets: dict[str, list[dict[str, np.ndarray]]] = {
+            key.tag: [] for key in config.configurations
+        }
         for realization_id in range(config.n_realizations):
-            raw_root = regime_root / "raw" / f"realization_{realization_id:03d}"
+            raw_root = source_root / "raw" / f"realization_{realization_id:03d}"
             for key in config.configurations:
-                with np.load(raw_root / f"{key.tag}.npz", allow_pickle=False) as archive:
+                result_path = raw_root / f"{key.tag}.npz"
+                with np.load(result_path, allow_pickle=False) as archive:
                     if any(name not in archive.files for name in _REQUIRED_ARRAYS):
-                        raise ValueError(f"série persistida incompleta: {raw_root / f'{key.tag}.npz'}")
-                    datasets[key.tag].append({name: archive[name].copy() for name in _REQUIRED_ARRAYS})
-        configurations.append((regime, config))
-        datasets_by_regime.append((regime, config, datasets))
+                        raise ValueError(f"série persistida incompleta: {result_path}")
+                    datasets[key.tag].append(
+                        {name: archive[name].copy() for name in _REQUIRED_ARRAYS}
+                    )
+        configurations.append((expected_regime, config))
+        datasets_by_source.append((expected_regime, config, datasets))
 
     _, reference = configurations[0]
     for regime, config in configurations[1:]:
@@ -58,7 +74,7 @@ def _load_rows(pilot_root: Path) -> tuple[list[dict[str, Any]], int, int, int]:
             raise ValueError(f"metadados temporais incompatíveis para o regime {regime}")
 
     rows: list[dict[str, Any]] = []
-    for regime, config, datasets_by_tag in datasets_by_regime:
+    for _source_regime, config, datasets_by_tag in datasets_by_source:
         for key in config.configurations:
             datasets = datasets_by_tag[key.tag]
             steps = datasets[0]["series_steps"]
@@ -71,14 +87,16 @@ def _load_rows(pilot_root: Path) -> tuple[list[dict[str, Any]], int, int, int]:
                 rows.extend(
                     {
                         "configuration_tag": key.tag,
-                        "regime": regime,
+                        "regime": key.regime,
                         "tax_rate": key.tax_rate,
                         "metric": metric,
                         "step": int(step),
                         "mean": float(point_mean),
                         "standard_error": float(point_standard_error),
                     }
-                    for step, point_mean, point_standard_error in zip(steps, mean, standard_error)
+                    for step, point_mean, point_standard_error in zip(
+                        steps, mean, standard_error
+                    )
                 )
     return rows, reference.t_horizon, reference.n_steps, reference.n_realizations
 
@@ -112,17 +130,26 @@ def _readme(
         else "A faixa média ± EP do volume patrimonial cabe nos limites fixos [0.08, 0.15]."
     )
     return f"""# Regeneração das figuras temporais do piloto principal
-Esta pasta contém seis figuras separadas por indicador e duas versões combinadas. Para regenerar **somente estas oito figuras** nos formatos PNG e PDF, sem executar simulação, rode uma vez na raiz do projeto:
+Esta pasta contém duas figuras recomendadas para a Seção 4.1, a composição histórica 3×2, seis figuras separadas por indicador e duas versões combinadas. Para regenerar **somente estas onze figuras** nos formatos PNG e PDF, sem executar simulação, rode uma vez na raiz do projeto:
 ```bash
 .venv/bin/python -m analysis.generate_series_to_2t_publication
 ```
-O comando lê exclusivamente os metadados
-`{pilot_root}/regimes/{{none,transaction,wealth}}/{{protocol.json,stability_margins.json}}`
-e os arrays `series_steps`, `gini`, `max_share` e `volume` de
-`{pilot_root}/regimes/{{none,transaction,wealth}}/raw/realization_*/{{configuration_tag}}.npz`.
+O comando lê exclusivamente os metadados e os arrays persistidos do piloto em
+`{pilot_root}`. Ele aceita tanto a rodada conjunta na própria raiz quanto os fluxos separados em
+`{pilot_root}/regimes/{{none,transaction,wealth}}`. São lidos somente `series_steps`, `gini`,
+`max_share` e `volume`; nenhuma trajetória é simulada novamente.
 A rodada confirmada tem `R = {n_realizations}`, `T = {t_horizon}` e `2T = {n_steps}`. O trecho até T é o prefixo das mesmas realizações continuadas até 2T, e somente os passos efetivamente registrados são desenhados.
 
 ## Arquivos
+As figuras recomendadas para a Seção 4.1 são:
+
+- `section_4_1a_wealth_temporal.png` e `.pdf`: três painéis verticais para o transiente patrimonial até 250 passos.
+- `section_4_1b_none_transaction_temporal.png` e `.pdf`: três painéis verticais para o cenário sem imposto e o imposto sobre transações até 2T.
+
+A composição histórica, mantida para comparação, é:
+
+- `section_4_1_temporal_evolution.png` e `.pdf`: painel 3×2 com escalas verticais comuns por indicador.
+
 As figuras separadas por indicador são:
 
 ### Imposto sobre a riqueza
@@ -141,7 +168,7 @@ As curvas são médias não suavizadas entre as {n_realizations} realizações e
 
 ## Verificação do limite patrimonial
 {clipping_note}
-Os arquivos brutos e os artefatos de cada regime são preservados. O comando atualiza os 16 arquivos de figura acima e este README.
+Os arquivos brutos e os artefatos de cada regime são preservados. O comando atualiza os 22 arquivos de figura acima e este README.
 """
 
 
@@ -151,6 +178,12 @@ def generate_publication_figures(pilot_root: Path, output_dir: Path) -> tuple[Pa
     output_dir = Path(output_dir)
     rows, t_horizon, n_steps, n_realizations = _load_rows(pilot_root)
     paths = (
+        *plot_section_4_1_split_temporal_evolution(
+            rows, output_dir, t_horizon, n_steps,
+        ),
+        *plot_section_4_1_temporal_evolution(
+            rows, output_dir, t_horizon, n_steps,
+        ),
         *plot_publication_series_to_2t_combined(rows, output_dir, t_horizon, n_steps),
         *plot_publication_series_to_2t_split(rows, output_dir, t_horizon, n_steps),
     )

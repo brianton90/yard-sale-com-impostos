@@ -13,6 +13,8 @@ from visualization.pilot_plots import (
     plot_publication_series_to_2t,
     plot_publication_series_to_2t_combined,
     plot_publication_series_to_2t_split,
+    plot_section_4_1_split_temporal_evolution,
+    plot_section_4_1_temporal_evolution,
     _publication_y_limits,
     plot_series_to_2t,
     plot_series_to_2t_loglog,
@@ -262,7 +264,9 @@ def test_publication_series_panel_layout_and_formatting(
             assert len(axis.collections) == 5
             assert len(axis.lines) == 7
         assert [tick.get_text() for tick in figure.axes[-1].get_xticklabels()] == ["T", "2T"]
-        assert figure.axes[0].get_title() == "Sem imposto e imposto sobre transações"
+        assert figure.axes[0].get_title() == (
+            "Sem imposto e imposto sobre transações — horizonte completo"
+        )
 
     for axis, expected_limits in zip(captured[0].axes, ((0.0, 0.6), (0.0, 0.002), (0.08, 0.15))):
         assert axis.get_ylim() == pytest.approx(expected_limits)
@@ -274,6 +278,78 @@ def test_publication_series_panel_layout_and_formatting(
     assert isinstance(captured[6].axes[0].yaxis.get_major_formatter(), pilot_plots.PercentFormatter)
 
     for figure in captured:
+        plt.close(figure)
+
+
+def test_section_4_1_figure_has_two_time_scales_and_shared_metric_scales(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configurations = (
+        ("none", "none", 0.0),
+        *(("transaction", f"transaction_tau{rate}", rate) for rate in (0.05, 0.1, 0.2, 0.3)),
+        *(("wealth", f"wealth_tau{rate}", rate) for rate in (0.05, 0.1, 0.2, 0.3)),
+    )
+    rows = [
+        {
+            "configuration_tag": tag,
+            "regime": regime,
+            "tax_rate": rate,
+            "metric": metric,
+            "step": step,
+            "mean": {
+                "gini": 0.2 + rate,
+                "max_share": 0.0005 + rate * 0.0001,
+                "volume": 0.10 + rate * 0.01,
+            }[metric],
+            "standard_error": 0.00001,
+        }
+        for regime, tag, rate in configurations
+        for metric in ("gini", "max_share", "volume")
+        for step in (1, 50, 100, 150, 200, 250, 500, 1000, 1500, 2000)
+    ]
+    captured: list[plt.Figure] = []
+
+    def capture_figure(
+        fig: plt.Figure, output_paths: tuple[Path, ...], png_dpi: int,
+    ) -> tuple[Path, ...]:
+        captured.append(fig)
+        assert png_dpi == 300
+        return output_paths
+
+    monkeypatch.setattr(pilot_plots, "_finish_many", capture_figure)
+    paths = plot_section_4_1_temporal_evolution(rows, tmp_path, 1000, 2000)
+
+    assert [path.name for path in paths] == [
+        "section_4_1_temporal_evolution.png",
+        "section_4_1_temporal_evolution.pdf",
+    ]
+    assert len(captured) == 1
+    figure = captured[0]
+    try:
+        assert figure.get_size_inches()[0] == pytest.approx(16.0 / 2.54)
+        assert len(figure.axes) == 6
+        assert len(figure.legends) == 2
+        for row in range(3):
+            assert figure.axes[2 * row].get_xlim() == pytest.approx((0.0, 250.0))
+            assert figure.axes[2 * row + 1].get_xlim() == pytest.approx((0.0, 2000.0))
+            assert figure.axes[2 * row].get_ylim() == pytest.approx(
+                figure.axes[2 * row + 1].get_ylim()
+            )
+            assert len(figure.axes[2 * row].collections) == 4
+            assert len(figure.axes[2 * row + 1].collections) == 5
+        assert figure.axes[2].get_yscale() == "log"
+        assert figure.axes[3].get_yscale() == "log"
+        assert isinstance(
+            figure.axes[2].yaxis.get_major_formatter(), pilot_plots.PercentFormatter
+        )
+        assert [text.get_text() for text in figure.legends[0].get_texts()] == [
+            "5%", "10%", "20%", "30%",
+        ]
+        assert [text.get_text() for text in figure.legends[1].get_texts()] == [
+            "Sem imposto", "Transações 5%", "Transações 10%",
+            "Transações 20%", "Transações 30%",
+        ]
+    finally:
         plt.close(figure)
 
 
